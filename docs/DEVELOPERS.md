@@ -6,6 +6,7 @@ This guide is for developers who want to build, test, or contribute to the Steam
 
 - [Building from Source](#building-from-source)
 - [Testing](#testing)
+- [Releasing](#releasing)
 - [Architecture](#architecture)
 - [API Endpoints](#api-endpoints)
 - [Known Limitations](#known-limitations)
@@ -79,6 +80,18 @@ cd SteamDeckProtonDb
 ```
 
 Test results are saved to `TestResult.xml` in the test project directory.
+
+## Releasing
+
+1. In [CHANGELOG.md](../CHANGELOG.md), rename `Unreleased` to the new version, for example `## 1.1.0`. Playnite shows these entries to users.
+2. Merge to `main`.
+3. Tag that commit and push the tag to GitHub: `git tag v1.1.0` then `git push origin v1.1.0`.
+
+The release workflow builds and tests the plugin, creates a GitHub Release, adds the version to the installer manifest, verifies the manifests and pushes them to `main`. If verification fails, nothing is pushed and users are not offered the update; the GitHub Release already exists.
+
+### Prereleases
+
+A tag with a suffix, such as `v1.1.0-rc1`, creates a GitHub prerelease and leaves the manifests alone, so Playnite does not offer it to anyone. Testers install the `.pext` by hand. It reports itself as `1.1.0`, so Playnite will not offer them the final `1.1.0` as an update; they need to install that by hand too.
 
 ## Architecture
 

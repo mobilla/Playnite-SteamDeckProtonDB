@@ -24,6 +24,28 @@ jobs:
     - name: Setup NuGet
       uses: NuGet/setup-nuget@v2
         
+    - name: Extract version from tag
+      id: get_version
+      shell: pwsh
+      run: |
+        $version = "${{ github.ref_name }}" -replace '^v', ''
+        # The plugin and manifest versions cannot carry a suffix such as -rc1
+        $manifestVersion = $version -replace '-.*$', ''
+        $prerelease = if ($version.Contains('-')) { 'true' } else { 'false' }
+        echo "VERSION=$version" >> $env:GITHUB_OUTPUT
+        echo "MANIFEST_VERSION=$manifestVersion" >> $env:GITHUB_OUTPUT
+        echo "PRERELEASE=$prerelease" >> $env:GITHUB_OUTPUT
+        Write-Host "Building version $version (manifest version $manifestVersion, prerelease: $prerelease)"
+
+    - name: Read changelog
+      shell: pwsh
+      run: |
+        # A stable release must have changelog entries; a prerelease may not have them yet
+        .github/scripts/get-release-notes.ps1 `
+          -Version "${{ steps.get_version.outputs.MANIFEST_VERSION }}" `
+          -OutFile "${{ runner.temp }}/release-notes.md" `
+          -AllowMissing:$${{ steps.get_version.outputs.PRERELEASE }}
+
     - name: Download Playnite Toolbox
       shell: pwsh
       run: |
@@ -60,35 +82,6 @@ jobs:
         Add-Content $env:GITHUB_PATH $toolboxPath.DirectoryName
         Write-Host "Toolbox found at: $($toolboxPath.FullName)"
         
-    - name: Extract version from tag
-      id: get_version
-      shell: pwsh
-      run: |
-        $tag = "${{ github.ref_name }}"
-        $version = $tag -replace '^v', ''
-        # Strip pre-release suffix (e.g., -rc, -alpha, -beta) for manifest versions
-        $manifestVersion = $tag -replace '^v', '' -replace '-.*$', ''
-        echo "VERSION=$version" >> $env:GITHUB_OUTPUT
-        echo "MANIFEST_VERSION=$manifestVersion" >> $env:GITHUB_OUTPUT
-        echo "Building version: $version"
-        echo "Manifest version (v and pre-release stripped): $manifestVersion"
-    
-    - name: Detect source branch
-      id: get_branch
-      shell: pwsh
-      run: |
-        # Get the branch that contains this tag
-        $branch = git branch -r --contains ${{ github.ref }} | Where-Object { $_ -match 'origin/' } | Select-Object -First 1
-        if ($branch) {
-          $branch = $branch.Trim() -replace 'origin/', ''
-          echo "BRANCH=$branch" >> $env:GITHUB_OUTPUT
-          Write-Host "Tag is on branch: $branch"
-        } else {
-          # Fallback to main if detection fails
-          echo "BRANCH=main" >> $env:GITHUB_OUTPUT
-          Write-Host "Could not detect branch, defaulting to main"
-        }
-    
     - name: Restore NuGet packages
       shell: pwsh
       run: |
@@ -129,132 +122,76 @@ jobs:
         echo "PACKAGE_NAME=$($pextFile.Name)" >> $env:GITHUB_OUTPUT
         Write-Host "Selected package: $($pextFile.Name)"
 
-    - name: Update manifests with release info
-      shell: pwsh
-      run: |
-        $version = "${{ steps.get_version.outputs.VERSION }}"
-        $manifestVersion = "${{ steps.get_version.outputs.MANIFEST_VERSION }}"
-        $packageName = "${{ steps.find_package.outputs.PACKAGE_NAME }}"
-        $repo = "${{ github.repository }}"
-        $branch = "${{ steps.get_branch.outputs.BRANCH }}"
-        $releaseDate = (Get-Date).ToString('yyyy-MM-dd')
-        $addonPath = "docs/addon-manifests/SteamDeckProtonDb-addon.yaml"
-        $installerPath = "docs/addon-manifests/SteamDeckProtonDb-installer.yaml"
-        $packageUrl = "https://github.com/$repo/releases/download/v$version/$packageName"
-        $installerUrl = "https://raw.githubusercontent.com/$repo/$branch/$installerPath"
-        
-        Write-Host "Updating manifests for release $version (manifest version: $manifestVersion) on branch $branch"
-
-        # Update extension.yaml version with clean version (no pre-release suffix)
-        $extensionContent = Get-Content "SteamDeckProtonDb/extension.yaml" -Raw
-        $extensionContent = $extensionContent -replace '(?m)^Version:.*', "Version: $manifestVersion"
-        Set-Content "SteamDeckProtonDb/extension.yaml" -Value $extensionContent -Encoding UTF8 -NoNewline
-
-        # Update or prepend installer manifest entry while preserving release history
-        $installerContent = Get-Content $installerPath -Raw
-        $nl = if ($installerContent -match "\r\n") { "`r`n" } else { "`n" }
-        $escapedVersion = [regex]::Escape($manifestVersion)
-
-        if ($installerContent -match "(?m)^\s*-\s*Version:\s*$escapedVersion\b(?!\.)") {
-          Write-Host "Updating existing installer manifest entry for version $manifestVersion"
-          $lines = $installerContent -split "\r?\n"
-          $inTargetEntry = $false
-          for ($i = 0; $i -lt $lines.Length; $i++) {
-            if ($lines[$i] -match "^\s*-\s*Version:\s*(.+?)\s*$") {
-              $inTargetEntry = ($matches[1].Trim() -eq $manifestVersion)
-            } elseif ($inTargetEntry) {
-              if ($lines[$i] -match "^(\s*)ReleaseDate:.*") {
-                $lines[$i] = "$($matches[1])ReleaseDate: $releaseDate"
-              } elseif ($lines[$i] -match "^(\s*)PackageUrl:.*") {
-                $lines[$i] = "$($matches[1])PackageUrl: $packageUrl"
-              } elseif ($lines[$i] -match "^\S") {
-                $inTargetEntry = $false
-              }
-            }
-          }
-          $installerContent = $lines -join $nl
-        } else {
-          Write-Host "Prepending new installer manifest entry for version $manifestVersion"
-          $newEntry = @(
-            "  - Version: $manifestVersion"
-            "    RequiredApiVersion: 6.2.0"
-            "    ReleaseDate: $releaseDate"
-            "    PackageUrl: $packageUrl"
-            "    Changelog:"
-            "      - Release v$version"
-          ) -join $nl
-          $packagesRegex = [regex]::new("(?m)^Packages:[ \t]*(\r?\n|$)")
-          $updatedInstallerContent = $packagesRegex.Replace(
-            $installerContent,
-            [System.Text.RegularExpressions.MatchEvaluator]{ param($m) "Packages:$nl$newEntry$($m.Groups[1].Value)" },
-            1
-          )
-          if ($updatedInstallerContent -eq $installerContent) {
-            Write-Error "Could not find 'Packages:' section in $installerPath"
-            exit 1
-          }
-          $installerContent = $updatedInstallerContent
-        }
-        Set-Content $installerPath -Value $installerContent -Encoding UTF8 -NoNewline
-
-        # Update addon manifest (preserve YAML formatting with space after colon)
-        $addonContent = Get-Content $addonPath -Raw
-        $addonContent = $addonContent -replace '(?m)^InstallerManifestUrl:.*', "InstallerManifestUrl: $installerUrl"
-        Set-Content $addonPath -Value $addonContent -Encoding UTF8 -NoNewline
-        
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v1
       with:
         files: ${{ steps.find_package.outputs.PACKAGE_PATH }}
+        body_path: ${{ runner.temp }}/release-notes.md
         draft: false
-        prerelease: false
+        prerelease: ${{ steps.get_version.outputs.PRERELEASE }}
         generate_release_notes: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    - name: Commit updated manifests back to source branch
+    # Prereleases stop here: Playnite only offers what is in the manifest on main.
+    - name: Update manifests on main
+      if: steps.get_version.outputs.PRERELEASE == 'false'
       shell: pwsh
       run: |
-        $branch = "${{ steps.get_branch.outputs.BRANCH }}"
-        Write-Host "Committing manifests back to branch: $branch"
-        
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        
-        # Fetch latest branch to avoid rejection due to updates during workflow
-        git fetch origin $branch
-        
-        # Checkout source branch (currently in detached HEAD at tag)
-        git checkout $branch
-        
-        # Re-apply manifest updates (they were staged before checkout)
-        git add docs/addon-manifests/*.yaml SteamDeckProtonDb/extension.yaml SteamDeckProtonDb/Properties/AssemblyInfo.cs
-        
-        # Only commit if there are changes
-        if (git diff --staged --quiet) {
-          Write-Host "No manifest changes to commit"
-        } else {
-          git commit -m "chore: update manifests for v${{ steps.get_version.outputs.VERSION }} [skip ci]"
-          git push origin $branch
-          Write-Host "Manifests committed and pushed to $branch"
+        # Keep the script from the tagged commit, then edit the latest files on main
+        $script = "${{ runner.temp }}/update-manifests.ps1"
+        Copy-Item .github/scripts/update-manifests.ps1 $script
+
+        git checkout -- .
+        git fetch origin main
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        git checkout -B main FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $repo = "${{ github.repository }}"
+        & $script `
+          -Version "${{ steps.get_version.outputs.MANIFEST_VERSION }}" `
+          -PackageUrl "https://github.com/$repo/releases/download/${{ github.ref_name }}/${{ steps.find_package.outputs.PACKAGE_NAME }}" `
+          -InstallerManifestUrl "https://raw.githubusercontent.com/$repo/main/docs/addon-manifests/SteamDeckProtonDb-installer.yaml" `
+          -NotesPath "${{ runner.temp }}/release-notes.md"
+
+    # Runs after the release exists (Toolbox downloads every PackageUrl) and before
+    # the push, so a manifest that fails verification never reaches users.
+    - name: Verify manifests with Toolbox
+      if: steps.get_version.outputs.PRERELEASE == 'false'
+      shell: pwsh
+      run: |
+        function Test-Manifest([string]$Type, [string]$Path) {
+          $fullPath = (Resolve-Path $Path).Path
+          foreach ($attempt in 1..5) {
+            # Release assets can take a few seconds to become downloadable
+            Start-Sleep -Seconds 10
+            $global:LASTEXITCODE = $null
+            toolbox.exe verify $Type $fullPath | Out-Host
+            if ($LASTEXITCODE -eq 0) { return }
+            Write-Warning "$Type manifest verification failed (attempt $attempt of 5)"
+          }
+          throw "$Type manifest failed verification. Nothing was pushed to main."
         }
 
-    - name: Verify manifests with Toolbox
+        Test-Manifest installer docs/addon-manifests/SteamDeckProtonDb-installer.yaml
+        Test-Manifest addon docs/addon-manifests/SteamDeckProtonDb-addon.yaml
+
+    - name: Commit updated manifests to main
+      if: steps.get_version.outputs.PRERELEASE == 'false'
       shell: pwsh
       run: |
-        Write-Host "Waiting 10 seconds for GitHub to propagate release assets..."
-        Start-Sleep -Seconds 10
-        
-        Write-Host "Verifying installer manifest..."
-        toolbox.exe verify installer docs/addon-manifests/SteamDeckProtonDb-installer.yaml
-        if ($LASTEXITCODE -ne 0) {
-          Write-Warning "Installer manifest verification failed. This may be due to asset propagation delay."
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git add docs/addon-manifests/*.yaml SteamDeckProtonDb/extension.yaml SteamDeckProtonDb/Properties/AssemblyInfo.cs
+
+        git diff --staged --quiet
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "No manifest changes to commit"
+          exit 0
         }
-        
-        Write-Host "Verifying addon manifest..."
-        toolbox.exe verify addon docs/addon-manifests/SteamDeckProtonDb-addon.yaml
-        if ($LASTEXITCODE -ne 0) {
-          Write-Warning "Addon manifest verification failed. This may be due to asset propagation delay."
-        }
-        
-        Write-Host "Manifest verification completed. Check warnings above if any."
+
+        git commit -m "chore: update manifests for v${{ steps.get_version.outputs.VERSION }} [skip ci]"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        git push origin main
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
