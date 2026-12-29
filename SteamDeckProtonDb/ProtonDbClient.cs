@@ -18,6 +18,7 @@ namespace SteamDeckProtonDb
     public class ProtonDbClient : IProtonDbClient, IDisposable
     {
         private readonly HttpClient http;
+        private readonly bool ownsHttpClient;
         private readonly string apiUrlFormat;
         private readonly IRateLimiterService rateLimiterService;
         private static readonly ILogger logger = LogManager.GetLogger();
@@ -28,16 +29,21 @@ namespace SteamDeckProtonDb
             return client;
         });
 
+        internal bool OwnsHttpClient => ownsHttpClient;
+        internal HttpClient HttpClient => http;
+
         public ProtonDbClient(HttpMessageHandler handler = null, string apiUrlFormat = null, IRateLimiterService rateLimiterService = null)
         {
             if (handler != null)
             {
                 http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(10) };
                 http.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
+                ownsHttpClient = true;
             }
             else
             {
                 http = sharedClient.Value;
+                ownsHttpClient = false;
             }
 
             apiUrlFormat = apiUrlFormat ?? "https://www.protondb.com/api/v1/reports/summaries/{0}.json";
@@ -48,6 +54,7 @@ namespace SteamDeckProtonDb
         public ProtonDbClient(HttpClient client, string apiUrlFormat = null, IRateLimiterService rateLimiterService = null)
         {
             http = client ?? throw new ArgumentNullException(nameof(client));
+            ownsHttpClient = false;
             this.apiUrlFormat = apiUrlFormat ?? "https://www.protondb.com/api/v1/reports/summaries/{0}.json";
             this.rateLimiterService = rateLimiterService ?? new RateLimiterService();
         }
@@ -63,35 +70,36 @@ namespace SteamDeckProtonDb
             try
             {
                 // Execute through rate limiter pipeline (handles retries, rate limiting, circuit breaker, timeout)
-                var response = await rateLimiterService.ExecuteProtonDbAsync(
+                using (var response = await rateLimiterService.ExecuteProtonDbAsync(
                     async token => await http.GetAsync(jsonUrl, token).ConfigureAwait(false),
                     ct
-                ).ConfigureAwait(false);
-
-                logger.Debug($"ProtonDB API response for appId {appId}: {response.StatusCode}");
-                if (response.IsSuccessStatusCode)
+                ).ConfigureAwait(false))
                 {
-                    var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    logger.Debug($"ProtonDB API body for appId {appId}: {body.Substring(0, Math.Min(200, body.Length))}...");
-                    try
+                    logger.Debug($"ProtonDB API response for appId {appId}: {response.StatusCode}");
+                    if (response.IsSuccessStatusCode)
                     {
-                        var parsed = ParseJsonSummary(body);
-                        parsed.Url = parsed.Url ?? fallbackUrl;
-                        logger.Debug($"ProtonDB parsed tier for appId {appId}: {parsed.Tier}");
-                        return parsed;
+                        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        logger.Debug($"ProtonDB API body for appId {appId}: {body.Substring(0, Math.Min(200, body.Length))}...");
+                        try
+                        {
+                            var parsed = ParseJsonSummary(body);
+                            parsed.Url = parsed.Url ?? fallbackUrl;
+                            logger.Debug($"ProtonDB parsed tier for appId {appId}: {parsed.Tier}");
+                            return parsed;
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.Debug("ParseJsonSummary failed: " + ex.Message);
+                            return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl };
+                        }
                     }
-                    catch (Exception ex)
+
+                    // On 4xx (client error), return immediately without retry
+                    if ((int)response.StatusCode >= 400 && (int)response.StatusCode < 500)
                     {
-                        logger.Debug("ParseJsonSummary failed: " + ex.Message);
+                        logger.Debug($"ProtonDB API returned client error {response.StatusCode} for appId {appId}");
                         return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl };
                     }
-                }
-
-                // On 4xx (client error), return immediately without retry
-                if ((int)response.StatusCode >= 400 && (int)response.StatusCode < 500)
-                {
-                    logger.Debug($"ProtonDB API returned client error {response.StatusCode} for appId {appId}");
-                    return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl };
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -263,7 +271,10 @@ namespace SteamDeckProtonDb
 
         public void Dispose()
         {
-            http?.Dispose();
+            if (ownsHttpClient)
+            {
+                http?.Dispose();
+            }
         }
     }
 }

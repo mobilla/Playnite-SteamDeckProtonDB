@@ -26,6 +26,10 @@ namespace SteamDeckProtonDb
     {
         private readonly SteamDeckProtonDb plugin;
 
+        internal Button OpenCacheDirectoryButtonControl { get; private set; }
+        internal Button ClearCacheButtonControl { get; private set; }
+        internal bool AreCacheButtonsWired => OpenCacheDirectoryButtonControl != null && ClearCacheButtonControl != null;
+
         public SteamDeckProtonDbSettingsView(SteamDeckProtonDb plugin = null)
         {
             this.plugin = plugin;
@@ -34,6 +38,7 @@ namespace SteamDeckProtonDb
             {
                 var uri = new Uri("/SteamDeckProtonDb;component/SteamDeckProtonDbSettingsView.xaml", UriKind.Relative);
                 Application.LoadComponent(this, uri);
+                WireUpEventHandlers(this);
                 return;
             }
             catch
@@ -56,14 +61,15 @@ namespace SteamDeckProtonDb
                             var loaded = XamlReader.Load(xr);
                             if (loaded is UserControl uc && uc.Content is UIElement ui)
                             {
+                                uc.Content = null;
                                 Content = ui;
-                                WireUpEventHandlers(ui);
+                                WireUpEventHandlers(this);
                                 return;
                             }
                             else if (loaded is UIElement el)
                             {
                                 Content = el;
-                                WireUpEventHandlers(el);
+                                WireUpEventHandlers(this);
                                 return;
                             }
                         }
@@ -97,45 +103,82 @@ namespace SteamDeckProtonDb
             }
         }
 
-        private void WireUpEventHandlers(UIElement root)
+        internal T FindControl<T>(string name) where T : FrameworkElement
         {
-            // Find the buttons by name in the visual tree (should work within TabControl)
-            var openButton = FindVisualChild<Button>(root, b => 
-                (b as FrameworkElement)?.Name == "OpenCacheDirectoryButton");
-            if (openButton != null)
-            {
-                openButton.Click += OpenCacheDirectory_Click;
-            }
-
-            var clearButton = FindVisualChild<Button>(root, b => 
-                (b as FrameworkElement)?.Name == "ClearCacheButton");
-            if (clearButton != null)
-            {
-                clearButton.Click += ClearCache_Click;
-            }
+            return FindControl<T>(this, name);
         }
 
-        private T FindVisualChild<T>(DependencyObject parent, Func<T, bool> predicate = null) where T : DependencyObject
+        private static T FindControl<T>(DependencyObject root, string name) where T : FrameworkElement
         {
-            if (parent == null) return null;
-
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (root == null || string.IsNullOrEmpty(name))
             {
-                var child = VisualTreeHelper.GetChild(parent, i);
-                
-                if (child is T typedChild && (predicate == null || predicate(typedChild)))
-                {
-                    return typedChild;
-                }
+                return null;
+            }
 
-                var result = FindVisualChild(child, predicate);
-                if (result != null)
+            if (root is FrameworkElement fe && fe.FindName(name) is T named)
+            {
+                return named;
+            }
+
+            return FindLogicalChild<T>(root, element => string.Equals(element.Name, name, StringComparison.Ordinal));
+        }
+
+        private void WireUpEventHandlers(DependencyObject root)
+        {
+            // Find the buttons by name in the logical tree (works even inside unselected TabItems before rendering)
+            var openButton = FindControl<Button>(root, "OpenCacheDirectoryButton");
+            if (openButton != null)
+            {
+                openButton.Click -= OpenCacheDirectory_Click;
+                openButton.Click += OpenCacheDirectory_Click;
+            }
+            OpenCacheDirectoryButtonControl = openButton;
+
+            var clearButton = FindControl<Button>(root, "ClearCacheButton");
+            if (clearButton != null)
+            {
+                clearButton.Click -= ClearCache_Click;
+                clearButton.Click += ClearCache_Click;
+            }
+            ClearCacheButtonControl = clearButton;
+        }
+
+        private static T FindLogicalChild<T>(DependencyObject parent, Func<T, bool> predicate = null) where T : DependencyObject
+        {
+            if (parent == null)
+            {
+                return null;
+            }
+
+            foreach (var child in LogicalTreeHelper.GetChildren(parent))
+            {
+                if (child is DependencyObject depChild)
                 {
-                    return result;
+                    if (depChild is T typedChild && (predicate == null || predicate(typedChild)))
+                    {
+                        return typedChild;
+                    }
+
+                    var result = FindLogicalChild(depChild, predicate);
+                    if (result != null)
+                    {
+                        return result;
+                    }
                 }
             }
 
             return null;
+        }
+
+        private MessageBoxResult ShowMessage(string text, string caption, MessageBoxButton button, MessageBoxImage icon)
+        {
+            var dialogs = plugin?.PlayniteApi?.Dialogs;
+            if (dialogs != null)
+            {
+                return dialogs.ShowMessage(text, caption, button, icon);
+            }
+
+            return MessageBox.Show(text, caption, button, icon);
         }
 
         private void OpenCacheDirectory_Click(object sender, RoutedEventArgs e)
@@ -144,7 +187,7 @@ namespace SteamDeckProtonDb
             {
                 if (plugin == null)
                 {
-                    MessageBox.Show("Plugin reference not available.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ShowMessage("Plugin reference not available.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
 
@@ -166,7 +209,7 @@ namespace SteamDeckProtonDb
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to open cache directory: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowMessage($"Failed to open cache directory: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -176,11 +219,11 @@ namespace SteamDeckProtonDb
             {
                 if (plugin == null)
                 {
-                    MessageBox.Show("Plugin reference not available.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ShowMessage("Plugin reference not available.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
 
-                var result = MessageBox.Show(
+                var result = ShowMessage(
                     "Are you sure you want to clear the cache? This will delete all cached Steam Deck and ProtonDB data.",
                     "Clear Cache",
                     MessageBoxButton.YesNo,
@@ -202,16 +245,16 @@ namespace SteamDeckProtonDb
                         filesDeleted++;
                     }
 
-                    MessageBox.Show($"Cache cleared successfully. {filesDeleted} file(s) deleted.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ShowMessage($"Cache cleared successfully. {filesDeleted} file(s) deleted.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 else
                 {
-                    MessageBox.Show("Cache directory does not exist.", "Information", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ShowMessage("Cache directory does not exist.", "Information", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to clear cache: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowMessage($"Failed to clear cache: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }

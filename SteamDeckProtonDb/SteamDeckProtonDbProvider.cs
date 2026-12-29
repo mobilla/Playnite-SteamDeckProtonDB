@@ -13,9 +13,10 @@ namespace SteamDeckProtonDb
     {
         private readonly MetadataRequestOptions options;
         private readonly SteamDeckProtonDb plugin;
+        private readonly SteamDeckProtonDbSettings settings;
         private readonly MetadataFetcher fetcher;
         private readonly MetadataProcessor processor;
-        private readonly MetadataUpdater updater;
+        private readonly Func<Game, int> appIdResolver;
         private int? resolvedAppId;
 
         public override List<MetadataField> AvailableFields => new List<MetadataField> 
@@ -30,10 +31,11 @@ namespace SteamDeckProtonDb
             this.options = options;
             this.plugin = plugin;
             // Wire default clients; these can be replaced later for testing.
-            // Load plugin settings and wire into clients (cache TTL and ProtonDB API URL).
-            var settings = plugin.LoadPluginSettings<SteamDeckProtonDbSettings>() ?? new SteamDeckProtonDbSettings();
-            var protonClient = new ProtonDbClient(apiUrlFormat: settings.ProtonDbApiUrl);
-            var deckSource = new LocalSteamDeckSource();
+            // Load plugin settings and wire into clients (cache TTL, rate limits, and ProtonDB API URL).
+            settings = plugin.LoadPluginSettings<SteamDeckProtonDbSettings>() ?? new SteamDeckProtonDbSettings();
+            var rateLimiter = new RateLimiterService(settings.ProtonDbRateLimitMs, settings.SteamStoreRateLimitMs);
+            var protonClient = new ProtonDbClient(apiUrlFormat: settings.ProtonDbApiUrl, rateLimiterService: rateLimiter);
+            var deckSource = new LocalSteamDeckSource(rateLimiterService: rateLimiter);
             ICacheManager cacheManager;
             if (settings.UseFileCache)
             {
@@ -46,7 +48,19 @@ namespace SteamDeckProtonDb
             }
             fetcher = new MetadataFetcher(protonClient, deckSource, cacheManager, settings.CacheTtlMinutes, settings.EnableProtonDbSync, settings.EnableSteamDeckSync);
             processor = new MetadataProcessor(settings);
-            updater = new MetadataUpdater(plugin, settings);
+        }
+
+        internal SteamDeckProtonDbProvider(
+            MetadataRequestOptions options,
+            SteamDeckProtonDbSettings settings,
+            MetadataFetcher fetcher,
+            Func<Game, int> appIdResolver = null)
+        {
+            this.options = options;
+            this.settings = settings ?? new SteamDeckProtonDbSettings();
+            this.fetcher = fetcher ?? throw new ArgumentNullException(nameof(fetcher));
+            this.processor = new MetadataProcessor(this.settings);
+            this.appIdResolver = appIdResolver;
         }
 
         // Override additional methods based on supported metadata fields.
@@ -67,15 +81,26 @@ namespace SteamDeckProtonDb
             var logger = Playnite.SDK.LogManager.GetLogger();
             try
             {
-                var appIdTask = plugin.TryGetAppIdAsync(options?.GameData);
-                if (appIdTask.Wait(TimeSpan.FromSeconds(10)))
+                if (appIdResolver != null)
                 {
-                    resolvedAppId = appIdTask.Result;
+                    resolvedAppId = appIdResolver(options?.GameData);
+                }
+                else if (plugin != null)
+                {
+                    var appIdTask = plugin.TryGetAppIdAsync(options?.GameData);
+                    if (appIdTask.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        resolvedAppId = appIdTask.Result;
+                    }
+                    else
+                    {
+                        resolvedAppId = 0;
+                        logger.Debug($"ResolveAppId timed out for game '{options?.GameData?.Name}'");
+                    }
                 }
                 else
                 {
                     resolvedAppId = 0;
-                    logger.Debug($"ResolveAppId timed out for game '{options?.GameData?.Name}'");
                 }
             }
             catch (Exception ex)
@@ -125,7 +150,12 @@ namespace SteamDeckProtonDb
 
         public override IEnumerable<Link> GetLinks(GetMetadataFieldArgs args)
         {
-            var gameMeta = options.GameData;
+            if (settings?.EnableProtonDbLink != true)
+            {
+                return new List<Link>();
+            }
+
+            var gameMeta = options?.GameData;
             var appId = ResolveAppId();
 
             Playnite.SDK.LogManager.GetLogger().Debug($"GetLinks called for appId: {appId}");
@@ -163,7 +193,12 @@ namespace SteamDeckProtonDb
 
         public override IEnumerable<MetadataProperty> GetTags(GetMetadataFieldArgs args)
         {
-            var gameMeta = options.GameData;
+            if (settings?.EnableTags != true)
+            {
+                return new List<MetadataProperty>();
+            }
+
+            var gameMeta = options?.GameData;
             var appId = ResolveAppId();
 
             var logger = Playnite.SDK.LogManager.GetLogger();
@@ -189,7 +224,12 @@ namespace SteamDeckProtonDb
 
         public override IEnumerable<MetadataProperty> GetFeatures(GetMetadataFieldArgs args)
         {
-            var gameMeta = options.GameData;
+            if (settings?.EnableFeatures != true)
+            {
+                return new List<MetadataProperty>();
+            }
+
+            var gameMeta = options?.GameData;
             var appId = ResolveAppId();
 
             var logger = Playnite.SDK.LogManager.GetLogger();
@@ -594,8 +634,13 @@ namespace SteamDeckProtonDb
             }
         }
 
-        private static bool IsPluginTag(Tag tag, SteamDeckProtonDbSettings settings)
+        internal static bool IsPluginTag(Tag tag, SteamDeckProtonDbSettings settings)
         {
+            if (tag == null || string.IsNullOrEmpty(tag.Name))
+            {
+                return false;
+            }
+
             var prefixes = new[]
             {
                 settings?.SteamDeckTagPrefix ?? "steamdeck:",
@@ -643,8 +688,13 @@ namespace SteamDeckProtonDb
             }
         }
 
-        private static bool IsPluginFeature(GameFeature feature, SteamDeckProtonDbSettings settings)
+        internal static bool IsPluginFeature(GameFeature feature, SteamDeckProtonDbSettings settings)
         {
+            if (feature == null || string.IsNullOrEmpty(feature.Name))
+            {
+                return false;
+            }
+
             var protonPrefix = settings?.ProtonDbFeaturePrefix ?? "Protondb ";
             var deckFeatures = new[]
             {

@@ -5,6 +5,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Controls;
 using System.Threading.Tasks;
 using Playnite.SDK.Events;
@@ -14,14 +19,26 @@ namespace SteamDeckProtonDb
     public class SteamDeckProtonDb : MetadataPlugin
     {
         private static readonly ILogger logger = LogManager.GetLogger();
+        private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(() =>
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            client.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
+            return client;
+        });
+        private static readonly DataContractJsonSerializer steamStoreSearchSerializer =
+            new DataContractJsonSerializer(typeof(SteamStoreSearchResponse));
 
         private SteamDeckProtonDbSettings settings { get; set; }
+        private IRateLimiterService steamStoreRateLimiter;
+        private int configuredSteamStoreRateLimitMs = -1;
+        private readonly object steamStoreRateLimiterLock = new object();
 
         public override Guid Id { get; } = Guid.Parse("78f86cf5-abfd-47e9-b753-6b81c29132ed");
 
         public override List<MetadataField> SupportedFields { get; } = new List<MetadataField>
         {
             MetadataField.Tags,
+            MetadataField.Features,
             MetadataField.Links
         };
 
@@ -30,6 +47,15 @@ namespace SteamDeckProtonDb
         public SteamDeckProtonDb(IPlayniteAPI api) : base(api)
         {
             settings = new SteamDeckProtonDbSettings(this);
+            Properties = new MetadataPluginProperties
+            {
+                HasSettings = true
+            };
+        }
+
+        internal SteamDeckProtonDb(IPlayniteAPI api, SteamDeckProtonDbSettings customSettings) : base(api)
+        {
+            settings = customSettings ?? new SteamDeckProtonDbSettings();
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -121,52 +147,38 @@ namespace SteamDeckProtonDb
 
         private bool HasPluginTags(Game game)
         {
-            if (game?.TagIds == null || !game.TagIds.Any())
+            return HasPluginTags(game, PlayniteApi?.Database?.Tags, settings);
+        }
+
+        internal static bool HasPluginTags(Game game, IEnumerable<Tag> dbTags, SteamDeckProtonDbSettings settings)
+        {
+            if (game?.TagIds == null || !game.TagIds.Any() || dbTags == null)
             {
                 return false;
             }
 
-            var dbTags = PlayniteApi?.Database?.Tags;
-            if (dbTags == null)
-            {
-                return false;
-            }
-
-            var tagPrefix1 = settings?.SteamDeckTagPrefix ?? "steamdeck:";
-            var tagPrefix2 = settings?.ProtonDbTagPrefix ?? "protondb:";
-
+            var tagIds = new HashSet<Guid>(game.TagIds);
             return dbTags
-                .Where(t => t != null && game.TagIds.Contains(t.Id))
-                .Any(t =>
-                    !string.IsNullOrEmpty(t.Name) &&
-                    (t.Name.StartsWith(tagPrefix1, StringComparison.OrdinalIgnoreCase) ||
-                     t.Name.StartsWith(tagPrefix2, StringComparison.OrdinalIgnoreCase))
-                );
+                .Where(t => t != null && tagIds.Contains(t.Id) && !string.IsNullOrEmpty(t.Name))
+                .Any(t => MetadataUpdaterHelpers.IsPluginTag(t, settings));
         }
 
         private bool HasPluginFeatures(Game game)
         {
-            if (game?.FeatureIds == null || !game.FeatureIds.Any())
+            return HasPluginFeatures(game, PlayniteApi?.Database?.Features, settings);
+        }
+
+        internal static bool HasPluginFeatures(Game game, IEnumerable<GameFeature> dbFeatures, SteamDeckProtonDbSettings settings)
+        {
+            if (game?.FeatureIds == null || !game.FeatureIds.Any() || dbFeatures == null)
             {
                 return false;
             }
 
-            var dbFeatures = PlayniteApi?.Database?.Features;
-            if (dbFeatures == null)
-            {
-                return false;
-            }
-
-            var featurePrefix1 = settings?.SteamDeckVerifiedFeature ?? "Steamdeck ";
-            var featurePrefix2 = settings?.ProtonDbFeaturePrefix ?? "Protondb ";
-
+            var featureIds = new HashSet<Guid>(game.FeatureIds);
             return dbFeatures
-                .Where(f => f != null && game.FeatureIds.Contains(f.Id))
-                .Any(f =>
-                    !string.IsNullOrEmpty(f.Name) &&
-                    (f.Name.StartsWith(featurePrefix1, StringComparison.OrdinalIgnoreCase) ||
-                     f.Name.StartsWith(featurePrefix2, StringComparison.OrdinalIgnoreCase))
-                );
+                .Where(f => f != null && featureIds.Contains(f.Id) && !string.IsNullOrEmpty(f.Name))
+                .Any(f => MetadataUpdaterHelpers.IsPluginFeature(f, settings));
         }
 
         private bool HasProtonDbLink(Game game)
@@ -207,134 +219,217 @@ namespace SteamDeckProtonDb
             return false;
         }
 
+        private IRateLimiterService GetSteamStoreRateLimiter()
+        {
+            var protonMs = Math.Max(1, settings?.ProtonDbRateLimitMs ?? 1000);
+            var steamMs = Math.Max(1, settings?.SteamStoreRateLimitMs ?? 600);
+            lock (steamStoreRateLimiterLock)
+            {
+                if (steamStoreRateLimiter == null || configuredSteamStoreRateLimitMs != steamMs)
+                {
+                    steamStoreRateLimiter = new RateLimiterService(protonMs, steamMs);
+                    configuredSteamStoreRateLimitMs = steamMs;
+                }
+                return steamStoreRateLimiter;
+            }
+        }
+
+        private static string NormalizeTitle(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                return string.Empty;
+            }
+
+            var t = title.ToLowerInvariant();
+            // Replace non-alphanumeric with space
+            t = Regex.Replace(t, "[^a-z0-9]+", " ");
+            // Remove common articles as standalone words
+            t = Regex.Replace(t, "\\b(the|a|an)\\b", " ", RegexOptions.IgnoreCase);
+            // Collapse spaces
+            t = Regex.Replace(t, "\\s+", " ").Trim();
+            return t;
+        }
+
+        private static List<string> ExtractNumbers(string title)
+        {
+            var nums = new List<string>();
+            if (string.IsNullOrEmpty(title))
+            {
+                return nums;
+            }
+
+            var matches = Regex.Matches(title, "\\d+");
+            foreach (Match m in matches)
+            {
+                if (m.Success)
+                {
+                    nums.Add(m.Value);
+                }
+            }
+            return nums;
+        }
+
+        /// <summary>
+        /// Parses Steam Store search JSON and matches a candidate App ID against the game name.
+        /// Performs an exact case-insensitive match first, followed by an optional normalized fuzzy pass
+        /// when <paramref name="allowFuzzy"/> is true.
+        /// </summary>
+        internal static int MatchSteamStoreSearchJson(string json, string gameName, bool allowFuzzy)
+        {
+            if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(gameName))
+            {
+                return 0;
+            }
+
+            SteamStoreSearchResponse searchResponse;
+            try
+            {
+                using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                {
+                    searchResponse = steamStoreSearchSerializer.ReadObject(ms) as SteamStoreSearchResponse;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Debug($"Failed to parse Steam Store search JSON for '{gameName}': {ex.Message}");
+                return 0;
+            }
+
+            var items = searchResponse?.Items;
+            if (items == null || items.Count == 0)
+            {
+                return 0;
+            }
+
+            // First pass: exact case-insensitive match
+            foreach (var item in items)
+            {
+                if (item != null &&
+                    item.Id > 0 &&
+                    !string.IsNullOrEmpty(item.Name) &&
+                    string.Equals(item.Name, gameName, StringComparison.OrdinalIgnoreCase))
+                {
+                    logger.Info($"Found App ID {item.Id} via exact name match for: {gameName}");
+                    return item.Id;
+                }
+            }
+
+            if (!allowFuzzy)
+            {
+                return 0;
+            }
+
+            // Second pass: normalized fuzzy prefix + numeric constraints
+            var normalizedTitle = NormalizeTitle(gameName);
+            if (string.IsNullOrWhiteSpace(normalizedTitle))
+            {
+                return 0;
+            }
+
+            var prefixLen = Math.Min(12, normalizedTitle.Length);
+            var normalizedPrefix = normalizedTitle.Substring(0, prefixLen);
+            var numbersInTitle = ExtractNumbers(gameName);
+
+            foreach (var item in items)
+            {
+                if (item == null || item.Id <= 0 || string.IsNullOrEmpty(item.Name))
+                {
+                    continue;
+                }
+
+                var candNorm = NormalizeTitle(item.Name);
+                if (string.IsNullOrWhiteSpace(candNorm))
+                {
+                    continue;
+                }
+
+                // Require prefix containment
+                if (!candNorm.Contains(normalizedPrefix))
+                {
+                    continue;
+                }
+
+                // Require all numeric tokens from title to appear in candidate name
+                bool numbersOk = true;
+                if (numbersInTitle.Count > 0)
+                {
+                    foreach (var num in numbersInTitle)
+                    {
+                        if (!item.Name.Contains(num))
+                        {
+                            numbersOk = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (!numbersOk)
+                {
+                    continue;
+                }
+
+                logger.Info($"Found App ID {item.Id} via fuzzy match for: {gameName} (candidate: {item.Name})");
+                return item.Id;
+            }
+
+            return 0;
+        }
+
         /// <summary>
         /// Query Steam Store search API to find an App ID by game name (fallback for non-Steam games)
-        /// Implements robust fuzzy matching:
+        /// Implements exact matching and optional fuzzy matching:
         /// - Strips common articles ("the", "a", "an")
         /// - Uses a longer normalized prefix (up to 12 chars)
         /// - Requires numeric tokens in title to also appear in matched name
         /// - Evaluates all search results from Steam Store search
         /// </summary>
-        internal async System.Threading.Tasks.Task<int> TryGetAppIdFromSteamApiAsync(Game game)
+        internal Task<int> TryGetAppIdFromSteamApiAsync(Game game)
         {
-            if (game == null || string.IsNullOrEmpty(game.Name))
+            return TryGetAppIdFromSteamApiAsync(game, steamStoreHttpClient.Value, GetSteamStoreRateLimiter());
+        }
+
+        internal async Task<int> TryGetAppIdFromSteamApiAsync(Game game, HttpClient httpClient, IRateLimiterService rateLimiter)
+        {
+            if (game == null || string.IsNullOrWhiteSpace(game.Name))
             {
                 return 0;
             }
 
-            string NormalizeTitle(string title)
-            {
-                var t = title.ToLowerInvariant();
-                // Replace non-alphanumeric with space
-                t = System.Text.RegularExpressions.Regex.Replace(t, "[^a-z0-9]+", " ");
-                // Remove common articles as standalone words
-                t = System.Text.RegularExpressions.Regex.Replace(t, "\\b(the|a|an)\\b", " ", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                // Collapse spaces
-                t = System.Text.RegularExpressions.Regex.Replace(t, "\\s+", " ").Trim();
-                return t;
-            }
-
-            System.Collections.Generic.List<string> ExtractNumbers(string title)
-            {
-                var nums = new System.Collections.Generic.List<string>();
-                var m = System.Text.RegularExpressions.Regex.Matches(title, "\\d+");
-                foreach (System.Text.RegularExpressions.Match mm in m)
-                {
-                    if (mm.Success) nums.Add(mm.Value);
-                }
-                return nums;
-            }
+            var client = httpClient ?? steamStoreHttpClient.Value;
+            var limiter = rateLimiter ?? GetSteamStoreRateLimiter();
 
             try
             {
-                using (var client = new System.Net.Http.HttpClient())
-                {
-                    client.Timeout = System.TimeSpan.FromSeconds(10);
-                    var searchTerm = System.Uri.EscapeDataString(game.Name);
-                    var url = $"https://store.steampowered.com/api/storesearch/?term={searchTerm}&l=en&cc=US";
-                    var response = await client.GetAsync(url);
-                    
-                    if (!response.IsSuccessStatusCode)
+                var searchTerm = Uri.EscapeDataString(game.Name);
+                var url = $"https://store.steampowered.com/api/storesearch/?term={searchTerm}&l=en&cc=US";
+
+                using (var response = await limiter.ExecuteSteamStoreAsync(
+                    async token =>
                     {
-                        logger.Debug($"Steam API request failed: {response.StatusCode}");
-                        return 0;
-                    }
-
-                    var json = await response.Content.ReadAsStringAsync();
-
-                    // Collect all name/appid pairs from store search items
-                    var all = System.Text.RegularExpressions.Regex.Matches(
-                        json,
-                        "\\\"id\\\"\\s*:\\s*(\\d+)\\s*,[^\\{]*?\\\"name\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"",
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline
-                    );
-
-                    if (all == null || all.Count == 0)
-                    {
-                        return 0;
-                    }
-
-                    // First pass: exact case-insensitive match
-                    foreach (System.Text.RegularExpressions.Match item in all)
-                    {
-                        var candName = item.Groups[1].Value;
-                        var candIdStr = item.Groups[2].Value;
-                        if (string.Equals(candName, game.Name, System.StringComparison.OrdinalIgnoreCase) &&
-                            int.TryParse(candIdStr, out var candId) && candId > 0)
+                        using (var request = new HttpRequestMessage(HttpMethod.Get, url))
                         {
-                            logger.Info($"Found App ID {candId} via exact name match for: {game.Name}");
-                            return candId;
-                        }
-                    }
-
-                    // Second pass: normalized fuzzy prefix + numeric constraints
-                    var normalizedTitle = NormalizeTitle(game.Name);
-                    var prefixLen = System.Math.Min(12, normalizedTitle.Length);
-                    var normalizedPrefix = normalizedTitle.Substring(0, prefixLen);
-                    var numbersInTitle = ExtractNumbers(game.Name);
-
-                    foreach (System.Text.RegularExpressions.Match item in all)
-                    {
-                        var candName = item.Groups[1].Value;
-                        var candIdStr = item.Groups[2].Value;
-                        if (!int.TryParse(candIdStr, out var candId) || candId <= 0)
-                        {
-                            continue;
-                        }
-
-                        var candNorm = NormalizeTitle(candName);
-
-                        // Require prefix containment
-                        if (!candNorm.Contains(normalizedPrefix))
-                        {
-                            continue;
-                        }
-
-                        // Require all numeric tokens from title to appear in candidate name
-                        bool numbersOk = true;
-                        if (numbersInTitle.Count > 0)
-                        {
-                            foreach (var num in numbersInTitle)
+                            if (client.DefaultRequestHeaders.UserAgent.Count == 0)
                             {
-                                if (!candName.Contains(num))
-                                {
-                                    numbersOk = false;
-                                    break;
-                                }
+                                request.Headers.TryAddWithoutValidation("User-Agent", Constants.UserAgent);
                             }
-                        }
 
-                        if (!numbersOk)
-                        {
-                            continue;
+                            return await client.SendAsync(request, token).ConfigureAwait(false);
                         }
-
-                        logger.Info($"Found App ID {candId} via fuzzy match for: {game.Name} (candidate: {candName})");
-                        return candId;
+                    }).ConfigureAwait(false))
+                {
+                    if (response == null || !response.IsSuccessStatusCode || response.Content == null)
+                    {
+                        logger.Debug($"Steam API request failed: {response?.StatusCode}");
+                        return 0;
                     }
+
+                    var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var allowFuzzy = settings?.AllowFuzzyNonSteamMatching == true;
+                    return MatchSteamStoreSearchJson(json, game.Name, allowFuzzy);
                 }
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
                 logger.Debug($"Error querying Steam API for {game?.Name}: {ex.Message}");
             }
@@ -345,7 +440,7 @@ namespace SteamDeckProtonDb
         /// <summary>
         /// Get App ID using fallback chain: direct ID → links → Steam API
         /// </summary>
-        internal async System.Threading.Tasks.Task<int> TryGetAppIdAsync(Game game)
+        internal async Task<int> TryGetAppIdAsync(Game game)
         {
             // Primary: direct GameId (Steam games)
             if (game != null && int.TryParse(game.GameId, out var directId) && directId > 0)
@@ -366,7 +461,7 @@ namespace SteamDeckProtonDb
             }
 
             // Tertiary: query Steam API by name
-            var apiId = await TryGetAppIdFromSteamApiAsync(game);
+            var apiId = await TryGetAppIdFromSteamApiAsync(game).ConfigureAwait(false);
             if (apiId > 0)
             {
                 return apiId;
@@ -640,5 +735,22 @@ namespace SteamDeckProtonDb
                 }
             });
         }
+    }
+
+    [DataContract]
+    internal class SteamStoreSearchResponse
+    {
+        [DataMember(Name = "items")]
+        public List<SteamStoreSearchItem> Items { get; set; }
+    }
+
+    [DataContract]
+    internal class SteamStoreSearchItem
+    {
+        [DataMember(Name = "id")]
+        public int Id { get; set; }
+
+        [DataMember(Name = "name")]
+        public string Name { get; set; }
     }
 }
