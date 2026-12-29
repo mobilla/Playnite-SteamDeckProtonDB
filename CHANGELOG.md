@@ -4,7 +4,7 @@ Playnite shows these entries to users when it offers an update, so write them fo
 
 Before tagging a release, rename `Unreleased` to the version number (for example `## 1.1.0`). The release fails if there is no section for the tagged version.
 
-## Unreleased
+## 1.1.0
 
 - Features can now be selected as a field when downloading metadata.
 - Added a `Native` ProtonDB rating, with its own customizable name.
