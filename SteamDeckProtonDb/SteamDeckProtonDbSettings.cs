@@ -38,6 +38,7 @@ namespace SteamDeckProtonDb
         // ProtonDB tag/feature names (configurable)
         private string protonDbTagPrefix = "protondb:";
         private string protonDbFeaturePrefix = "Protondb ";
+        private string protonDbNativeRating = "Native";
         private string protonDbPlatinumRating = "Platinum";
         private string protonDbGoldRating = "Gold";
         private string protonDbSilverRating = "Silver";
@@ -48,18 +49,18 @@ namespace SteamDeckProtonDb
         public int ProtonDbRateLimitMs { get => protonDbRateLimitMs; set => SetValue(ref protonDbRateLimitMs, value); }
         public int SteamStoreRateLimitMs { get => steamStoreRateLimitMs; set => SetValue(ref steamStoreRateLimitMs, value); }
         public int DebugProgressDelayMs { get => debugProgressDelayMs; set => SetValue(ref debugProgressDelayMs, value); }
-        public bool AutoFetchOnLibraryUpdate 
-        { 
-            get => autoFetchOnLibraryUpdate; 
-            set 
-            { 
+        public bool AutoFetchOnLibraryUpdate
+        {
+            get => autoFetchOnLibraryUpdate;
+            set
+            {
+                var wasEnabled = autoFetchOnLibraryUpdate;
                 SetValue(ref autoFetchOnLibraryUpdate, value);
-                // Initialize timestamp when auto-fetch is enabled to avoid bulk-updating existing library
-                if (value)
+                if (value && !wasEnabled && lastAutoLibUpdateTime == null)
                 {
                     lastAutoLibUpdateTime = DateTime.Now;
                 }
-            } 
+            }
         }
         public DateTime? LastAutoLibUpdateTime { get => lastAutoLibUpdateTime; set => SetValue(ref lastAutoLibUpdateTime, value); }
         public bool TryNonSteamMatching { get => tryNonSteamMatching; set => SetValue(ref tryNonSteamMatching, value); }
@@ -77,6 +78,7 @@ namespace SteamDeckProtonDb
         // ProtonDB tag/feature name properties
         public string ProtonDbTagPrefix { get => protonDbTagPrefix; set => SetValue(ref protonDbTagPrefix, value); }
         public string ProtonDbFeaturePrefix { get => protonDbFeaturePrefix; set => SetValue(ref protonDbFeaturePrefix, value); }
+        public string ProtonDbNativeRating { get => protonDbNativeRating; set => SetValue(ref protonDbNativeRating, value); }
         public string ProtonDbPlatinumRating { get => protonDbPlatinumRating; set => SetValue(ref protonDbPlatinumRating, value); }
         public string ProtonDbGoldRating { get => protonDbGoldRating; set => SetValue(ref protonDbGoldRating, value); }
         public string ProtonDbSilverRating { get => protonDbSilverRating; set => SetValue(ref protonDbSilverRating, value); }
@@ -119,7 +121,9 @@ namespace SteamDeckProtonDb
 
         public void BeginEdit()
         {
-            editingClone = Serialization.GetClone(this);
+            var clone = new SteamDeckProtonDbSettings();
+            clone.LoadFrom(this);
+            editingClone = clone;
         }
 
         public void CancelEdit()
@@ -160,6 +164,7 @@ namespace SteamDeckProtonDb
             // Load ProtonDB tag/feature names
             ProtonDbTagPrefix = source.ProtonDbTagPrefix;
             ProtonDbFeaturePrefix = source.ProtonDbFeaturePrefix;
+            ProtonDbNativeRating = source.ProtonDbNativeRating;
             ProtonDbPlatinumRating = source.ProtonDbPlatinumRating;
             ProtonDbGoldRating = source.ProtonDbGoldRating;
             ProtonDbSilverRating = source.ProtonDbSilverRating;
@@ -168,11 +173,14 @@ namespace SteamDeckProtonDb
             ProtonDbBorkedRating = source.ProtonDbBorkedRating;
         }
 
+        internal event Action SettingsSaved;
+
         public void EndEdit()
         {
             try
             {
                 plugin?.SavePluginSettings(this);
+                SettingsSaved?.Invoke();
             }
             catch (Exception ex)
             {
@@ -187,7 +195,34 @@ namespace SteamDeckProtonDb
             if (ProtonDbRateLimitMs < 100) errors.Add("ProtonDB rate limit must be at least 100ms.");
             if (SteamStoreRateLimitMs < 100) errors.Add("Steam Store rate limit must be at least 100ms.");
             if (DebugProgressDelayMs < 0) errors.Add("Debug progress delay must be non-negative.");
+            if (!IsValidProtonDbApiUrl(ProtonDbApiUrl))
+            {
+                errors.Add("ProtonDB API URL must be a valid HTTP/HTTPS URL containing a {0} placeholder.");
+            }
             return errors.Count == 0;
+        }
+
+        private static bool IsValidProtonDbApiUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url) || !url.Contains("{0}"))
+            {
+                return false;
+            }
+
+            try
+            {
+                var formatted = string.Format(url, 123);
+                if (!Uri.TryCreate(formatted, UriKind.Absolute, out var uri))
+                {
+                    return false;
+                }
+
+                return uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
         }
     }
 }

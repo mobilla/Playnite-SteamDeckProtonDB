@@ -138,6 +138,166 @@ namespace SteamDeckProtonDb.Tests
             }
         }
 
+        [Test]
+        public async Task ParsesNativeTier_ReturnsNativeAndNotTransient()
+        {
+            var json = "{ \"tier\": \"native\" }";
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json)
+            };
+
+            using (var handler = new FakeHandler(response))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: new PassthroughRateLimiterService()))
+            {
+                var result = await client.GetGameSummaryAsync(400);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Native, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/400", result.Url);
+                Assert.IsFalse(result.IsTransientFailure);
+            }
+        }
+
+        [Test]
+        public async Task HttpNotFound_ReturnsUnknownAndNotTransient()
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.NotFound);
+
+            using (var handler = new FakeHandler(response))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: new PassthroughRateLimiterService()))
+            {
+                var result = await client.GetGameSummaryAsync(4040);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Unknown, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/4040", result.Url);
+                Assert.IsFalse(result.IsTransientFailure);
+            }
+        }
+
+        [Test]
+        public async Task HttpServerError_ReturnsUnknownAndTransient()
+        {
+            using (var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = new StringContent("{ \"tier\": \"platinum\" }")
+            }))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: new PassthroughRateLimiterService()))
+            {
+                var result = await client.GetGameSummaryAsync(5000);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Unknown, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/5000", result.Url);
+                Assert.IsTrue(result.IsTransientFailure);
+            }
+        }
+
+        [Test]
+        public async Task MalformedJson_MarksAsTransientFailure()
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("not valid json")
+            };
+
+            using (var handler = new FakeHandler(response))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: new PassthroughRateLimiterService()))
+            {
+                var result = await client.GetGameSummaryAsync(457);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Unknown, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/457", result.Url);
+                Assert.IsTrue(result.IsTransientFailure);
+            }
+        }
+
+        [Test]
+        public async Task TimeoutRejectedException_ReturnsUnknownAndTransient()
+        {
+            var throwingLimiter = new ThrowingRateLimiterService(() => new Polly.Timeout.TimeoutRejectedException("Timed out"));
+
+            using (var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: throwingLimiter))
+            {
+                var result = await client.GetGameSummaryAsync(6000);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Unknown, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/6000", result.Url);
+                Assert.IsTrue(result.IsTransientFailure);
+            }
+        }
+
+        [Test]
+        public async Task HttpRequestException_ReturnsUnknownAndTransient()
+        {
+            var throwingLimiter = new ThrowingRateLimiterService(() => new HttpRequestException("Network failure"));
+
+            using (var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: throwingLimiter))
+            {
+                var result = await client.GetGameSummaryAsync(6001);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Unknown, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/6001", result.Url);
+                Assert.IsTrue(result.IsTransientFailure);
+            }
+        }
+
+        [Test]
+        public async Task BrokenCircuitException_ReturnsUnknownAndTransient()
+        {
+            var throwingLimiter = new ThrowingRateLimiterService(() => new Polly.CircuitBreaker.BrokenCircuitException("Circuit open"));
+
+            using (var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)))
+            using (var client = new ProtonDbClient(handler, rateLimiterService: throwingLimiter))
+            {
+                var result = await client.GetGameSummaryAsync(6002);
+
+                Assert.IsNotNull(result);
+                Assert.AreEqual(ProtonDbTier.Unknown, result.Tier);
+                Assert.AreEqual("https://www.protondb.com/app/6002", result.Url);
+                Assert.IsTrue(result.IsTransientFailure);
+            }
+        }
+
+        private class PassthroughRateLimiterService : IRateLimiterService
+        {
+            public Task<HttpResponseMessage> ExecuteProtonDbAsync(Func<CancellationToken, Task<HttpResponseMessage>> action, CancellationToken ct = default)
+            {
+                return action(ct);
+            }
+
+            public Task<HttpResponseMessage> ExecuteSteamStoreAsync(Func<CancellationToken, Task<HttpResponseMessage>> action, CancellationToken ct = default)
+            {
+                return action(ct);
+            }
+        }
+
+        private class ThrowingRateLimiterService : IRateLimiterService
+        {
+            private readonly Func<Exception> exceptionFactory;
+
+            public ThrowingRateLimiterService(Func<Exception> exceptionFactory)
+            {
+                this.exceptionFactory = exceptionFactory;
+            }
+
+            public Task<HttpResponseMessage> ExecuteProtonDbAsync(Func<CancellationToken, Task<HttpResponseMessage>> action, CancellationToken ct = default)
+            {
+                throw exceptionFactory();
+            }
+
+            public Task<HttpResponseMessage> ExecuteSteamStoreAsync(Func<CancellationToken, Task<HttpResponseMessage>> action, CancellationToken ct = default)
+            {
+                throw exceptionFactory();
+            }
+        }
+
         private class DelegateHandler : HttpMessageHandler
         {
             private readonly Func<HttpRequestMessage, HttpResponseMessage> responder;

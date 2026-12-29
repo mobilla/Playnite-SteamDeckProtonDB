@@ -52,14 +52,16 @@ namespace SteamDeckProtonDb.Tests
             out CountingProtonClient protonClient,
             out CountingDeckSource deckSource,
             Game game = null,
-            Func<Game, int> appIdResolver = null)
+            Func<Game, int> appIdResolver = null,
+            ProtonDbResult protonResult = null,
+            SteamDeckCompatibility deckResult = SteamDeckCompatibility.Verified)
         {
-            protonClient = new CountingProtonClient(new ProtonDbResult
+            protonClient = new CountingProtonClient(protonResult ?? new ProtonDbResult
             {
                 Tier = ProtonDbTier.Gold,
                 Url = "https://www.protondb.com/app/220"
             });
-            deckSource = new CountingDeckSource(SteamDeckCompatibility.Verified);
+            deckSource = new CountingDeckSource(deckResult);
             var fetcher = new MetadataFetcher(
                 protonClient,
                 deckSource,
@@ -205,6 +207,83 @@ namespace SteamDeckProtonDb.Tests
 
             var links = provider.GetLinks(new GetMetadataFieldArgs()).ToList();
 
+            Assert.IsEmpty(links);
+        }
+
+        [Test]
+        public void MultipleFieldCalls_WhenSteamDeckSyncDisabled_FetchesAtMostOnce()
+        {
+            var settings = new SteamDeckProtonDbSettings
+            {
+                EnableTags = true,
+                EnableFeatures = true,
+                EnableProtonDbLink = true,
+                EnableProtonDbSync = true,
+                EnableSteamDeckSync = false
+            };
+            var provider = CreateProvider(settings, out var protonClient, out var deckSource);
+
+            var tags = provider.GetTags(new GetMetadataFieldArgs()).ToList();
+            var features = provider.GetFeatures(new GetMetadataFieldArgs()).ToList();
+            var links = provider.GetLinks(new GetMetadataFieldArgs()).ToList();
+
+            Assert.AreEqual(1, protonClient.Calls, "ProtonDB client should only be called once across GetTags/GetFeatures/GetLinks");
+            Assert.AreEqual(0, deckSource.Calls, "Steam Deck source should not be called when EnableSteamDeckSync is false");
+            Assert.IsNotEmpty(tags);
+            Assert.IsNotEmpty(features);
+            Assert.IsNotEmpty(links);
+        }
+
+        [Test]
+        public void MultipleFieldCalls_WhenProtonDbSyncDisabled_FetchesAtMostOnce()
+        {
+            var settings = new SteamDeckProtonDbSettings
+            {
+                EnableTags = true,
+                EnableFeatures = true,
+                EnableProtonDbLink = true,
+                EnableProtonDbSync = false,
+                EnableSteamDeckSync = true
+            };
+            var provider = CreateProvider(settings, out var protonClient, out var deckSource);
+
+            var tags = provider.GetTags(new GetMetadataFieldArgs()).ToList();
+            var features = provider.GetFeatures(new GetMetadataFieldArgs()).ToList();
+            var links = provider.GetLinks(new GetMetadataFieldArgs()).ToList();
+
+            Assert.AreEqual(0, protonClient.Calls, "ProtonDB client should not be called when EnableProtonDbSync is false");
+            Assert.AreEqual(1, deckSource.Calls, "Steam Deck source should only be called once across GetTags/GetFeatures/GetLinks");
+            Assert.IsNotEmpty(tags);
+            Assert.IsNotEmpty(features);
+            Assert.IsEmpty(links);
+        }
+
+        [Test]
+        public void MultipleFieldCalls_WhenBothSourcesReturnUnknown_FetchesAtMostOnce()
+        {
+            var settings = new SteamDeckProtonDbSettings
+            {
+                EnableTags = true,
+                EnableFeatures = true,
+                EnableProtonDbLink = true,
+                EnableProtonDbSync = true,
+                EnableSteamDeckSync = true
+            };
+            var provider = CreateProvider(
+                settings,
+                out var protonClient,
+                out var deckSource,
+                protonResult: new ProtonDbResult { Tier = ProtonDbTier.Unknown, IsTransientFailure = false },
+                deckResult: SteamDeckCompatibility.Unknown);
+
+            var tags = provider.GetTags(new GetMetadataFieldArgs()).ToList();
+            var features = provider.GetFeatures(new GetMetadataFieldArgs()).ToList();
+            var links = provider.GetLinks(new GetMetadataFieldArgs()).ToList();
+
+            Assert.AreEqual(1, protonClient.Calls, "ProtonDB client should be called at most once even when returning Unknown");
+            Assert.AreEqual(1, deckSource.Calls, "Steam Deck source should be called at most once even when returning Unknown");
+            Assert.IsEmpty(tags);
+            Assert.IsEmpty(features);
             Assert.IsEmpty(links);
         }
     }

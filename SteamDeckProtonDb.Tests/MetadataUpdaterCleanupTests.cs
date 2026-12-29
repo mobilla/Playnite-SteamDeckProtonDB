@@ -22,8 +22,9 @@ namespace SteamDeckProtonDb.Tests
                 TagIds = new List<Guid> { keepTag.Id, oldDeckTag.Id, oldProtonTag.Id }
             };
 
-            MetadataUpdaterHelpers.RemovePluginTags(game, tagPool, new[] { "steamdeck:playable" }, settings);
+            var removed = MetadataUpdaterHelpers.RemovePluginTags(game, tagPool, new[] { "steamdeck:playable" }, settings);
 
+            Assert.IsTrue(removed);
             CollectionAssert.AreEquivalent(new[] { keepTag.Id }, game.TagIds);
         }
 
@@ -41,8 +42,28 @@ namespace SteamDeckProtonDb.Tests
                 TagIds = new List<Guid> { keepTag.Id, desiredProtonTag.Id, oldDeckTag.Id }
             };
 
-            MetadataUpdaterHelpers.RemovePluginTags(game, tagPool, new[] { "protondb:silver" }, settings);
+            var removed = MetadataUpdaterHelpers.RemovePluginTags(game, tagPool, new[] { "protondb:silver" }, settings);
 
+            Assert.IsTrue(removed);
+            CollectionAssert.AreEquivalent(new[] { keepTag.Id, desiredProtonTag.Id }, game.TagIds);
+        }
+
+        [Test]
+        public void RemovePluginTags_ReturnsFalseWhenNothingRemoved()
+        {
+            var settings = new SteamDeckProtonDbSettings();
+            var keepTag = new Tag { Id = Guid.NewGuid(), Name = "favorite" };
+            var desiredProtonTag = new Tag { Id = Guid.NewGuid(), Name = "protondb:silver" };
+            var tagPool = new List<Tag> { keepTag, desiredProtonTag };
+
+            var game = new Game("Test Game")
+            {
+                TagIds = new List<Guid> { keepTag.Id, desiredProtonTag.Id }
+            };
+
+            var removed = MetadataUpdaterHelpers.RemovePluginTags(game, tagPool, new[] { "protondb:silver" }, settings);
+
+            Assert.IsFalse(removed);
             CollectionAssert.AreEquivalent(new[] { keepTag.Id, desiredProtonTag.Id }, game.TagIds);
         }
 
@@ -60,8 +81,9 @@ namespace SteamDeckProtonDb.Tests
                 FeatureIds = new List<Guid> { keepFeature.Id, oldDeckFeature.Id, oldProtonFeature.Id }
             };
 
-            MetadataUpdaterHelpers.RemovePluginFeatures(game, featurePool, new[] { "Protondb Silver" }, settings);
+            var removed = MetadataUpdaterHelpers.RemovePluginFeatures(game, featurePool, new[] { "Protondb Silver" }, settings);
 
+            Assert.IsTrue(removed);
             CollectionAssert.AreEquivalent(new[] { keepFeature.Id }, game.FeatureIds);
         }
 
@@ -79,8 +101,28 @@ namespace SteamDeckProtonDb.Tests
                 FeatureIds = new List<Guid> { keepFeature.Id, desiredDeckFeature.Id, oldDeckFeature.Id }
             };
 
-            MetadataUpdaterHelpers.RemovePluginFeatures(game, featurePool, new[] { "Steamdeck Playable" }, settings);
+            var removed = MetadataUpdaterHelpers.RemovePluginFeatures(game, featurePool, new[] { "Steamdeck Playable" }, settings);
 
+            Assert.IsTrue(removed);
+            CollectionAssert.AreEquivalent(new[] { keepFeature.Id, desiredDeckFeature.Id }, game.FeatureIds);
+        }
+
+        [Test]
+        public void RemovePluginFeatures_ReturnsFalseWhenNothingRemoved()
+        {
+            var settings = new SteamDeckProtonDbSettings();
+            var keepFeature = new GameFeature { Id = Guid.NewGuid(), Name = "Singleplayer" };
+            var desiredDeckFeature = new GameFeature { Id = Guid.NewGuid(), Name = "Steamdeck Playable" };
+            var featurePool = new List<GameFeature> { keepFeature, desiredDeckFeature };
+
+            var game = new Game("Test Game")
+            {
+                FeatureIds = new List<Guid> { keepFeature.Id, desiredDeckFeature.Id }
+            };
+
+            var removed = MetadataUpdaterHelpers.RemovePluginFeatures(game, featurePool, new[] { "Steamdeck Playable" }, settings);
+
+            Assert.IsFalse(removed);
             CollectionAssert.AreEquivalent(new[] { keepFeature.Id, desiredDeckFeature.Id }, game.FeatureIds);
         }
     }

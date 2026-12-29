@@ -10,6 +10,7 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows.Controls;
 using System.Threading.Tasks;
 using Playnite.SDK.Events;
@@ -18,6 +19,70 @@ namespace SteamDeckProtonDb
 {
     public class SteamDeckProtonDb : MetadataPlugin
     {
+        private sealed class ServiceConfigSnapshot : IEquatable<ServiceConfigSnapshot>
+        {
+            public int ProtonDbRateLimitMs { get; }
+            public int SteamStoreRateLimitMs { get; }
+            public string ProtonDbApiUrl { get; }
+            public bool UseFileCache { get; }
+            public int CacheTtlMinutes { get; }
+            public bool EnableProtonDbSync { get; }
+            public bool EnableSteamDeckSync { get; }
+            public string CacheDirectory { get; }
+
+            public ServiceConfigSnapshot(
+                int protonDbRateLimitMs,
+                int steamStoreRateLimitMs,
+                string protonDbApiUrl,
+                bool useFileCache,
+                int cacheTtlMinutes,
+                bool enableProtonDbSync,
+                bool enableSteamDeckSync,
+                string cacheDirectory)
+            {
+                ProtonDbRateLimitMs = protonDbRateLimitMs;
+                SteamStoreRateLimitMs = steamStoreRateLimitMs;
+                ProtonDbApiUrl = protonDbApiUrl ?? string.Empty;
+                UseFileCache = useFileCache;
+                CacheTtlMinutes = cacheTtlMinutes;
+                EnableProtonDbSync = enableProtonDbSync;
+                EnableSteamDeckSync = enableSteamDeckSync;
+                CacheDirectory = cacheDirectory ?? string.Empty;
+            }
+
+            public bool Equals(ServiceConfigSnapshot other)
+            {
+                if (other == null) return false;
+                return ProtonDbRateLimitMs == other.ProtonDbRateLimitMs
+                    && SteamStoreRateLimitMs == other.SteamStoreRateLimitMs
+                    && string.Equals(ProtonDbApiUrl, other.ProtonDbApiUrl, StringComparison.Ordinal)
+                    && UseFileCache == other.UseFileCache
+                    && CacheTtlMinutes == other.CacheTtlMinutes
+                    && EnableProtonDbSync == other.EnableProtonDbSync
+                    && EnableSteamDeckSync == other.EnableSteamDeckSync
+                    && string.Equals(CacheDirectory, other.CacheDirectory, StringComparison.OrdinalIgnoreCase);
+            }
+
+            public override bool Equals(object obj) => Equals(obj as ServiceConfigSnapshot);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = 17;
+                    hash = hash * 31 + ProtonDbRateLimitMs;
+                    hash = hash * 31 + SteamStoreRateLimitMs;
+                    hash = hash * 31 + StringComparer.Ordinal.GetHashCode(ProtonDbApiUrl);
+                    hash = hash * 31 + UseFileCache.GetHashCode();
+                    hash = hash * 31 + CacheTtlMinutes;
+                    hash = hash * 31 + EnableProtonDbSync.GetHashCode();
+                    hash = hash * 31 + EnableSteamDeckSync.GetHashCode();
+                    hash = hash * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(CacheDirectory);
+                    return hash;
+                }
+            }
+        }
+
         private static readonly ILogger logger = LogManager.GetLogger();
         private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(() =>
         {
@@ -29,9 +94,16 @@ namespace SteamDeckProtonDb
             new DataContractJsonSerializer(typeof(SteamStoreSearchResponse));
 
         private SteamDeckProtonDbSettings settings { get; set; }
-        private IRateLimiterService steamStoreRateLimiter;
-        private int configuredSteamStoreRateLimitMs = -1;
-        private readonly object steamStoreRateLimiterLock = new object();
+        private readonly object servicesLock = new object();
+        private ServiceConfigSnapshot servicesConfig;
+        private IRateLimiterService sharedRateLimiter;
+        private ICacheManager sharedCacheManager;
+        private IProtonDbClient sharedProtonClient;
+        private ISteamDeckSource sharedDeckSource;
+        private MetadataFetcher sharedFetcher;
+        private int isAutoFetchRunning = 0;
+
+        internal SteamDeckProtonDbSettings CurrentSettings => settings;
 
         public override Guid Id { get; } = Guid.Parse("78f86cf5-abfd-47e9-b753-6b81c29132ed");
 
@@ -47,6 +119,7 @@ namespace SteamDeckProtonDb
         public SteamDeckProtonDb(IPlayniteAPI api) : base(api)
         {
             settings = new SteamDeckProtonDbSettings(this);
+            settings.SettingsSaved += InvalidateSharedServices;
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -56,6 +129,7 @@ namespace SteamDeckProtonDb
         internal SteamDeckProtonDb(IPlayniteAPI api, SteamDeckProtonDbSettings customSettings) : base(api)
         {
             settings = customSettings ?? new SteamDeckProtonDbSettings();
+            settings.SettingsSaved += InvalidateSharedServices;
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -111,24 +185,98 @@ namespace SteamDeckProtonDb
             };
         }
 
-        private MetadataFetcher BuildFetcher()
+        private void InvalidateSharedServices()
         {
-            var currentSettings = settings ?? new SteamDeckProtonDbSettings(this);
-            var rateLimiter = new RateLimiterService(currentSettings.ProtonDbRateLimitMs, currentSettings.SteamStoreRateLimitMs);
-            var protonClient = new ProtonDbClient(apiUrlFormat: currentSettings.ProtonDbApiUrl, rateLimiterService: rateLimiter);
-            var deckSource = new LocalSteamDeckSource(rateLimiterService: rateLimiter);
-            ICacheManager cacheManager;
-            if (currentSettings.UseFileCache)
+            lock (servicesLock)
             {
-                var cacheDir = Path.Combine(GetPluginUserDataPath(), "cache");
-                cacheManager = new FileCacheManager(cacheDir);
+                if (sharedProtonClient is IDisposable disposableProton)
+                {
+                    disposableProton.Dispose();
+                }
+
+                servicesConfig = null;
+                sharedRateLimiter = null;
+                sharedCacheManager = null;
+                sharedProtonClient = null;
+                sharedDeckSource = null;
+                sharedFetcher = null;
             }
-            else
+        }
+
+        private ServiceConfigSnapshot CreateServiceConfigSnapshot(SteamDeckProtonDbSettings currentSettings)
+        {
+            var protonMs = Math.Max(1, currentSettings.ProtonDbRateLimitMs);
+            var steamMs = Math.Max(1, currentSettings.SteamStoreRateLimitMs);
+            var cacheDir = string.Empty;
+            if (currentSettings.UseFileCache && PlayniteApi != null)
             {
-                cacheManager = new InMemoryCacheManager();
+                try
+                {
+                    var userDataPath = GetPluginUserDataPath();
+                    if (!string.IsNullOrWhiteSpace(userDataPath))
+                    {
+                        cacheDir = Path.Combine(userDataPath, "cache");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.Debug($"Could not resolve plugin user data path for cache: {ex.Message}");
+                }
             }
 
-            return new MetadataFetcher(protonClient, deckSource, cacheManager, currentSettings.CacheTtlMinutes, currentSettings.EnableProtonDbSync, currentSettings.EnableSteamDeckSync);
+            return new ServiceConfigSnapshot(
+                protonMs,
+                steamMs,
+                currentSettings.ProtonDbApiUrl,
+                currentSettings.UseFileCache && !string.IsNullOrEmpty(cacheDir),
+                currentSettings.CacheTtlMinutes,
+                currentSettings.EnableProtonDbSync,
+                currentSettings.EnableSteamDeckSync,
+                cacheDir);
+        }
+
+        private void EnsureSharedServicesLocked()
+        {
+            var currentSettings = settings ?? new SteamDeckProtonDbSettings(this);
+            var snapshot = CreateServiceConfigSnapshot(currentSettings);
+            if (sharedFetcher != null && snapshot.Equals(servicesConfig))
+            {
+                return;
+            }
+
+            if (sharedProtonClient is IDisposable disposableProton)
+            {
+                disposableProton.Dispose();
+            }
+
+            sharedRateLimiter = new RateLimiterService(snapshot.ProtonDbRateLimitMs, snapshot.SteamStoreRateLimitMs);
+            sharedProtonClient = new ProtonDbClient(apiUrlFormat: currentSettings.ProtonDbApiUrl, rateLimiterService: sharedRateLimiter);
+            sharedDeckSource = new LocalSteamDeckSource(rateLimiterService: sharedRateLimiter);
+            sharedCacheManager = snapshot.UseFileCache
+                ? (ICacheManager)new FileCacheManager(snapshot.CacheDirectory)
+                : new InMemoryCacheManager();
+            sharedFetcher = new MetadataFetcher(
+                sharedProtonClient,
+                sharedDeckSource,
+                sharedCacheManager,
+                snapshot.CacheTtlMinutes,
+                snapshot.EnableProtonDbSync,
+                snapshot.EnableSteamDeckSync);
+            servicesConfig = snapshot;
+        }
+
+        internal MetadataFetcher GetSharedFetcher()
+        {
+            lock (servicesLock)
+            {
+                EnsureSharedServicesLocked();
+                return sharedFetcher;
+            }
+        }
+
+        private MetadataFetcher BuildFetcher()
+        {
+            return GetSharedFetcher();
         }
 
         private bool NeedsPluginUpdate(Game game)
@@ -221,16 +369,10 @@ namespace SteamDeckProtonDb
 
         private IRateLimiterService GetSteamStoreRateLimiter()
         {
-            var protonMs = Math.Max(1, settings?.ProtonDbRateLimitMs ?? 1000);
-            var steamMs = Math.Max(1, settings?.SteamStoreRateLimitMs ?? 600);
-            lock (steamStoreRateLimiterLock)
+            lock (servicesLock)
             {
-                if (steamStoreRateLimiter == null || configuredSteamStoreRateLimitMs != steamMs)
-                {
-                    steamStoreRateLimiter = new RateLimiterService(protonMs, steamMs);
-                    configuredSteamStoreRateLimitMs = steamMs;
-                }
-                return steamStoreRateLimiter;
+                EnsureSharedServicesLocked();
+                return sharedRateLimiter;
             }
         }
 
@@ -384,13 +526,15 @@ namespace SteamDeckProtonDb
         /// - Requires numeric tokens in title to also appear in matched name
         /// - Evaluates all search results from Steam Store search
         /// </summary>
-        internal Task<int> TryGetAppIdFromSteamApiAsync(Game game)
+        internal Task<int> TryGetAppIdFromSteamApiAsync(Game game, CancellationToken ct = default)
         {
-            return TryGetAppIdFromSteamApiAsync(game, steamStoreHttpClient.Value, GetSteamStoreRateLimiter());
+            return TryGetAppIdFromSteamApiAsync(game, steamStoreHttpClient.Value, GetSteamStoreRateLimiter(), ct);
         }
 
-        internal async Task<int> TryGetAppIdFromSteamApiAsync(Game game, HttpClient httpClient, IRateLimiterService rateLimiter)
+        internal async Task<int> TryGetAppIdFromSteamApiAsync(Game game, HttpClient httpClient, IRateLimiterService rateLimiter, CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
+
             if (game == null || string.IsNullOrWhiteSpace(game.Name))
             {
                 return 0;
@@ -416,7 +560,8 @@ namespace SteamDeckProtonDb
 
                             return await client.SendAsync(request, token).ConfigureAwait(false);
                         }
-                    }).ConfigureAwait(false))
+                    },
+                    ct).ConfigureAwait(false))
                 {
                     if (response == null || !response.IsSuccessStatusCode || response.Content == null)
                     {
@@ -429,6 +574,10 @@ namespace SteamDeckProtonDb
                     return MatchSteamStoreSearchJson(json, game.Name, allowFuzzy);
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 logger.Debug($"Error querying Steam API for {game?.Name}: {ex.Message}");
@@ -440,8 +589,10 @@ namespace SteamDeckProtonDb
         /// <summary>
         /// Get App ID using fallback chain: direct ID → links → Steam API
         /// </summary>
-        internal async Task<int> TryGetAppIdAsync(Game game)
+        internal async Task<int> TryGetAppIdAsync(Game game, CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
+
             // Primary: direct GameId (Steam games)
             if (game != null && int.TryParse(game.GameId, out var directId) && directId > 0)
             {
@@ -461,7 +612,7 @@ namespace SteamDeckProtonDb
             }
 
             // Tertiary: query Steam API by name
-            var apiId = await TryGetAppIdFromSteamApiAsync(game).ConfigureAwait(false);
+            var apiId = await TryGetAppIdFromSteamApiAsync(game, ct).ConfigureAwait(false);
             if (apiId > 0)
             {
                 return apiId;
@@ -557,50 +708,53 @@ namespace SteamDeckProtonDb
                                 break;
                             }
 
-                            // Try to get App ID from multiple sources
-                            var appIdTask = TryGetAppIdAsync(game);
-                            appIdTask.Wait();
-                            var appId = appIdTask.Result;
-                            if (appId <= 0)
-                            {
-                                progress.Text = $"[{processed + 1}/{targetGames.Count}] Skipping {game.Name} (no Steam App ID found)";
-                                progress.CurrentProgressValue = ++processed;
-                                continue;
-                            }
-
                             try
                             {
-                                // Check if data is already cached
-                                bool hasProtonCached = fetcher.TryGetCachedProtonDbSummary(appId, out _);
-                                bool hasDeckCached = fetcher.TryGetCachedDeckCompatibility(appId, out _);
-                                bool isFullyCached = hasProtonCached && hasDeckCached;
+                                // Try to get App ID from multiple sources
+                                var appId = TryGetAppIdAsync(game, progress.CancelToken).GetAwaiter().GetResult();
+                                if (appId <= 0)
+                                {
+                                    progress.Text = $"[{processed + 1}/{targetGames.Count}] Skipping {game.Name} (no Steam App ID found)";
+                                    progress.CurrentProgressValue = ++processed;
+                                    continue;
+                                }
 
-                                progress.Text = $"[{processed + 1}/{targetGames.Count}] Fetching {game.Name}..." + 
-                                              (isFullyCached ? " (cached)" : " (from API)");
+                                progress.Text = $"[{processed + 1}/{targetGames.Count}] Fetching {game.Name}...";
                                 logger.Debug($"Progress: {processed}/{targetGames.Count} - {game.Name}");
 
                                 // Optional artificial delay to help debug progress pacing
                                 if (debugDelayMs > 0)
                                 {
-                                    System.Threading.Thread.Sleep(debugDelayMs);
+                                    if (progress.CancelToken.WaitHandle.WaitOne(debugDelayMs))
+                                    {
+                                        logger.Info("Bulk update cancelled by user");
+                                        break;
+                                    }
                                 }
-                                
-                                var fetchTask = fetcher.GetBothAsync(appId);
-                                fetchTask.Wait();
-                                var fetchResult = fetchTask.Result;
+
+                                var fetchResult = fetcher.GetBothAsync(appId, progress.CancelToken).GetAwaiter().GetResult();
+                                var sourceLabel = fetchResult.IsFullyCached ? "cached" : "from API";
+                                logger.Debug($"Fetched metadata for '{game.Name}' (App ID: {appId}, {sourceLabel})");
+
                                 var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
 
-                                progress.Text = $"[{processed + 1}/{targetGames.Count}] Updating {game.Name}...";
-                                updater.Apply(game, mapping);
-                                PlayniteApi.Database.Games.Update(game);
+                                progress.Text = $"[{processed + 1}/{targetGames.Count}] Updating {game.Name}... ({sourceLabel})";
+                                if (updater.Apply(game, mapping))
+                                {
+                                    PlayniteApi.Database.Games.Update(game);
+                                }
+
+                                progress.CurrentProgressValue = ++processed;
+                            }
+                            catch (OperationCanceledException) when (progress.CancelToken.IsCancellationRequested)
+                            {
+                                logger.Info("Bulk update cancelled by user");
+                                break;
                             }
                             catch (Exception ex)
                             {
                                 logger.Debug($"Failed to update game '{game.Name}': {ex.Message}");
                                 progress.Text = $"[{processed + 1}/{targetGames.Count}] Failed: {game.Name}";
-                            }
-                            finally
-                            {
                                 progress.CurrentProgressValue = ++processed;
                             }
                         }
@@ -618,6 +772,26 @@ namespace SteamDeckProtonDb
             logger.Info("Progress dialog closed - operation complete");
         }
 
+        private System.Windows.MessageBoxResult ShowMessageOnUiThread(
+            string message,
+            string caption,
+            System.Windows.MessageBoxButton button)
+        {
+            var dialogs = PlayniteApi?.Dialogs;
+            if (dialogs == null)
+            {
+                return System.Windows.MessageBoxResult.None;
+            }
+
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                return dispatcher.Invoke(() => dialogs.ShowMessage(message, caption, button));
+            }
+
+            return dialogs.ShowMessage(message, caption, button);
+        }
+
         public override void OnLibraryUpdated(OnLibraryUpdatedEventArgs args)
         {
             if (settings?.AutoFetchOnLibraryUpdate != true)
@@ -625,115 +799,137 @@ namespace SteamDeckProtonDb
                 return;
             }
 
+            if (Interlocked.CompareExchange(ref isAutoFetchRunning, 1, 0) != 0)
+            {
+                logger.Info("Auto-fetch: Already running, skipping overlapping trigger");
+                return;
+            }
+
             logger.Info("Auto-fetch: Library updated event triggered");
 
             // Fetch metadata for newly added games in background without blocking UI
-            Task.Run(() =>
+            bool started = false;
+            try
             {
-                try
+                Task.Run(() =>
                 {
-                    // Guard against first-run bulk update: if we've never tracked a previous run,
-                    // set the timestamp and skip processing to avoid touching the whole library.
-                    if (settings.LastAutoLibUpdateTime == null)
+                    try
                     {
-                        logger.Info("Auto-fetch: First run detected; skipping to avoid bulk update");
-                        settings.LastAutoLibUpdateTime = DateTime.Now;
-                        SavePluginSettings(settings);
-                        return;
-                    }
-
-                    // Get games added since last auto-update
-                    var newlyAddedGames = PlayniteApi?.Database?.Games
-                        .Where(g => g != null && g.Added.HasValue && 
-                                  g.Added > settings.LastAutoLibUpdateTime)
-                        .ToList() ?? new List<Game>();
-
-                    if (!newlyAddedGames.Any())
-                    {
-                        logger.Debug("Auto-fetch: No newly added games");
-                        settings.LastAutoLibUpdateTime = DateTime.Now;
-                        SavePluginSettings(settings);
-                        return;
-                    }
-
-                    // Filter to games that need updating and have retrievable App IDs
-                    // Note: We'll filter for App IDs during processing since Steam API lookup is async
-                    var gamesToUpdate = newlyAddedGames.Where(g =>
-                        NeedsPluginUpdate(g) &&
-                        (!string.IsNullOrEmpty(g.GameId) || (g.Links != null && g.Links.Any()))
-                    ).ToList();
-
-                    if (!gamesToUpdate.Any())
-                    {
-                        logger.Debug($"Auto-fetch: {newlyAddedGames.Count} games added but none need metadata or have Steam IDs");
-                        settings.LastAutoLibUpdateTime = DateTime.Now;
-                        SavePluginSettings(settings);
-                        return;
-                    }
-
-                    logger.Info($"Auto-fetch: Processing {gamesToUpdate.Count} newly added games (out of {newlyAddedGames.Count} total new games)");
-
-                    // If this would update a large number of games, ask for confirmation.
-                    const int bulkConfirmThreshold = 25;
-                    if (gamesToUpdate.Count >= bulkConfirmThreshold)
-                    {
-                        var message = $"This will update {gamesToUpdate.Count} games automatically. Proceed?";
-                        var result = PlayniteApi.Dialogs.ShowMessage(message, "Steam Deck & ProtonDB", System.Windows.MessageBoxButton.YesNo);
-                        if (result != System.Windows.MessageBoxResult.Yes)
+                        // Guard against first-run bulk update: if we've never tracked a previous run,
+                        // set the timestamp and skip processing to avoid touching the whole library.
+                        if (settings.LastAutoLibUpdateTime == null)
                         {
-                            logger.Info("Auto-fetch: User declined bulk update; skipping");
+                            logger.Info("Auto-fetch: First run detected; skipping to avoid bulk update");
                             settings.LastAutoLibUpdateTime = DateTime.Now;
                             SavePluginSettings(settings);
                             return;
                         }
-                    }
 
-                    var fetcher = BuildFetcher();
-                    var processor = new MetadataProcessor(settings);
-                    var updater = new MetadataUpdater(this, settings);
+                        // Get games added since last auto-update
+                        var newlyAddedGames = PlayniteApi?.Database?.Games
+                            .Where(g => g != null && g.Added.HasValue && 
+                                      g.Added > settings.LastAutoLibUpdateTime)
+                            .ToList() ?? new List<Game>();
 
-                    using (PlayniteApi.Database.BufferedUpdate())
-                    {
-                        foreach (var game in gamesToUpdate)
+                        if (!newlyAddedGames.Any())
                         {
-                            try
-                            {
-                                // Try to get App ID from multiple sources
-                                var appIdTask = TryGetAppIdAsync(game);
-                                appIdTask.Wait();
-                                var appId = appIdTask.Result;
-                                if (appId <= 0)
-                                {
-                                    logger.Debug($"Auto-fetch: Could not determine Steam App ID for {game.Name}");
-                                    continue;
-                                }
+                            logger.Debug("Auto-fetch: No newly added games");
+                            settings.LastAutoLibUpdateTime = DateTime.Now;
+                            SavePluginSettings(settings);
+                            return;
+                        }
 
-                                logger.Debug($"Auto-fetch: Fetching metadata for {game.Name} (App ID: {appId})");
-                                var fetchTask = fetcher.GetBothAsync(appId);
-                                fetchTask.Wait();
-                                var fetchResult = fetchTask.Result;
-                                var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
-                                updater.Apply(game, mapping);
-                                PlayniteApi.Database.Games.Update(game);
-                            }
-                            catch (Exception ex)
+                        // Filter to games that need updating and have retrievable App IDs
+                        // Note: We'll filter for App IDs during processing since Steam API lookup is async
+                        var gamesToUpdate = newlyAddedGames.Where(g =>
+                            NeedsPluginUpdate(g) &&
+                            (!string.IsNullOrEmpty(g.GameId) ||
+                             (g.Links != null && g.Links.Any()) ||
+                             (settings.TryNonSteamMatching && !string.IsNullOrWhiteSpace(g.Name)))
+                        ).ToList();
+
+                        if (!gamesToUpdate.Any())
+                        {
+                            logger.Debug($"Auto-fetch: {newlyAddedGames.Count} games added but none need metadata or have Steam IDs");
+                            settings.LastAutoLibUpdateTime = DateTime.Now;
+                            SavePluginSettings(settings);
+                            return;
+                        }
+
+                        logger.Info($"Auto-fetch: Processing {gamesToUpdate.Count} newly added games (out of {newlyAddedGames.Count} total new games)");
+
+                        // If this would update a large number of games, ask for confirmation on the UI thread.
+                        const int bulkConfirmThreshold = 25;
+                        if (gamesToUpdate.Count >= bulkConfirmThreshold)
+                        {
+                            var message = $"This will update {gamesToUpdate.Count} games automatically. Proceed?";
+                            var result = ShowMessageOnUiThread(message, "Steam Deck & ProtonDB", System.Windows.MessageBoxButton.YesNo);
+                            if (result != System.Windows.MessageBoxResult.Yes)
                             {
-                                logger.Debug($"Auto-fetch: Failed to update game '{game.Name}': {ex.Message}");
+                                logger.Info("Auto-fetch: User declined bulk update; skipping");
+                                settings.LastAutoLibUpdateTime = DateTime.Now;
+                                SavePluginSettings(settings);
+                                return;
                             }
                         }
-                    }
 
-                    // Update the timestamp after successful processing
-                    settings.LastAutoLibUpdateTime = DateTime.Now;
-                    SavePluginSettings(settings);
-                    
-                    logger.Info($"Auto-fetch: Completed processing {gamesToUpdate.Count} games");
-                }
-                catch (Exception ex)
+                        var fetcher = BuildFetcher();
+                        var processor = new MetadataProcessor(settings);
+                        var updater = new MetadataUpdater(this, settings);
+
+                        using (PlayniteApi.Database.BufferedUpdate())
+                        {
+                            foreach (var game in gamesToUpdate)
+                            {
+                                try
+                                {
+                                    // Try to get App ID from multiple sources
+                                    var appId = TryGetAppIdAsync(game).GetAwaiter().GetResult();
+                                    if (appId <= 0)
+                                    {
+                                        logger.Debug($"Auto-fetch: Could not determine Steam App ID for {game.Name}");
+                                        continue;
+                                    }
+
+                                    logger.Debug($"Auto-fetch: Fetching metadata for {game.Name} (App ID: {appId})");
+                                    var fetchResult = fetcher.GetBothAsync(appId).GetAwaiter().GetResult();
+                                    var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                                    if (updater.Apply(game, mapping))
+                                    {
+                                        PlayniteApi.Database.Games.Update(game);
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    logger.Debug($"Auto-fetch: Failed to update game '{game.Name}': {ex.Message}");
+                                }
+                            }
+                        }
+
+                        // Update the timestamp after successful processing
+                        settings.LastAutoLibUpdateTime = DateTime.Now;
+                        SavePluginSettings(settings);
+                        
+                        logger.Info($"Auto-fetch: Completed processing {gamesToUpdate.Count} games");
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Error($"Auto-fetch: Error during background update: {ex}");
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref isAutoFetchRunning, 0);
+                    }
+                });
+                started = true;
+            }
+            finally
+            {
+                if (!started)
                 {
-                    logger.Error($"Auto-fetch: Error during background update: {ex}");
+                    Interlocked.Exchange(ref isAutoFetchRunning, 0);
                 }
-            });
+            }
         }
     }
 

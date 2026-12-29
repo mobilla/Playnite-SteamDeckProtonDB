@@ -70,6 +70,7 @@
     <sys:String x:Key="LOC_SteamDeckProtonDb_ProtonDbNamesDesc">Customize the tag and feature prefixes and rating names used for ProtonDB tiers.</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_FeaturePrefix">Feature Prefix:</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_ProtonDbRatingNamesHeader">ProtonDB Rating Names</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_NativeRating">Native:</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_PlatinumRating">Platinum:</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_GoldRating">Gold:</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_SilverRating">Silver:</sys:String>

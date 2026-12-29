@@ -123,6 +123,10 @@
                         <!-- ProtonDB Rating Names -->
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_ProtonDbRatingNamesHeader}" FontWeight="Bold" FontSize="12" Margin="0,8,0,8"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_NativeRating}" VerticalAlignment="Center" Width="120" Margin="0,0,10,0"/>
+                            <TextBox Text="{Binding ProtonDbNativeRating}" Width="200"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_PlatinumRating}" VerticalAlignment="Center" Width="120" Margin="0,0,10,0"/>
                             <TextBox Text="{Binding ProtonDbPlatinumRating}" Width="200"/>
                         </StackPanel>

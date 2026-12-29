@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Serialization.Json;
-using System.Text;
 
 namespace SteamDeckProtonDb
 {
@@ -23,6 +23,8 @@ namespace SteamDeckProtonDb
 
     public class FileCacheManager : ICacheManager
     {
+        private static readonly ConcurrentDictionary<Type, DataContractJsonSerializer> Serializers =
+            new ConcurrentDictionary<Type, DataContractJsonSerializer>();
         private readonly string cacheDirectory;
         private readonly object lockObj = new object();
 
@@ -35,6 +37,11 @@ namespace SteamDeckProtonDb
             {
                 Directory.CreateDirectory(cacheDirectory);
             }
+        }
+
+        private static DataContractJsonSerializer GetSerializer<T>()
+        {
+            return Serializers.GetOrAdd(typeof(CacheEntry<T>), type => new DataContractJsonSerializer(type));
         }
 
         public bool TryGetCached<T>(string key, int ttlMinutes, out T cachedData)
@@ -55,25 +62,25 @@ namespace SteamDeckProtonDb
                         return false;
                     }
 
-                    var content = File.ReadAllText(filePath, Encoding.UTF8);
-                    using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(content)))
+                    CacheEntry<T> entry;
+                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
                     {
-                        var serializer = new DataContractJsonSerializer(typeof(CacheEntry<T>));
-                        var entry = serializer.ReadObject(ms) as CacheEntry<T>;
-
-                           if (entry == null || entry.IsExpired(ttlMinutes))
-                        {
-                            // Delete expired cache entry
-                            if (File.Exists(filePath))
-                            {
-                                File.Delete(filePath);
-                            }
-                            return false;
-                        }
-
-                        cachedData = entry.Data;
-                        return true;
+                        var serializer = GetSerializer<T>();
+                        entry = serializer.ReadObject(fs) as CacheEntry<T>;
                     }
+
+                    if (entry == null || entry.IsExpired(ttlMinutes))
+                    {
+                        // Delete expired cache entry after the FileStream is closed
+                        if (File.Exists(filePath))
+                        {
+                            File.Delete(filePath);
+                        }
+                        return false;
+                    }
+
+                    cachedData = entry.Data;
+                    return true;
                 }
             }
             catch
@@ -94,15 +101,55 @@ namespace SteamDeckProtonDb
             {
                 lock (lockObj)
                 {
-                    var filePath = GetCacheFilePath(key);
-                    var entry = new CacheEntry<T> { Data = data, CachedAt = DateTime.UtcNow };
-                    
-                    using (var ms = new MemoryStream())
+                    if (!Directory.Exists(cacheDirectory))
                     {
-                        var serializer = new DataContractJsonSerializer(typeof(CacheEntry<T>));
-                        serializer.WriteObject(ms, entry);
-                        var content = Encoding.UTF8.GetString(ms.ToArray());
-                        File.WriteAllText(filePath, content, Encoding.UTF8);
+                        Directory.CreateDirectory(cacheDirectory);
+                    }
+
+                    var filePath = GetCacheFilePath(key);
+                    var tempPath = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    var entry = new CacheEntry<T> { Data = data, CachedAt = DateTime.UtcNow };
+
+                    try
+                    {
+                        using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            var serializer = GetSerializer<T>();
+                            serializer.WriteObject(fs, entry);
+                            fs.Flush();
+                        }
+
+                        if (File.Exists(filePath))
+                        {
+                            try
+                            {
+                                File.Replace(tempPath, filePath, null);
+                            }
+                            catch
+                            {
+                                File.Delete(filePath);
+                                File.Move(tempPath, filePath);
+                            }
+                        }
+                        else
+                        {
+                            File.Move(tempPath, filePath);
+                        }
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            if (File.Exists(tempPath))
+                            {
+                                File.Delete(tempPath);
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore temp file cleanup errors
+                        }
+                        throw;
                     }
                 }
             }
