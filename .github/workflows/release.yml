@@ -19,7 +19,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '6.0.x'
+        dotnet-version: '8.0.x'
         
     - name: Setup NuGet
       uses: NuGet/setup-nuget@v2
@@ -92,30 +92,42 @@ jobs:
     - name: Restore NuGet packages
       shell: pwsh
       run: |
-        cd SteamDeckProtonDb
         # Use nuget restore with explicit packages directory (same as local build script)
-        nuget restore SteamDeckProtonDb.sln -PackagesDirectory packages
+        nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         
     - name: Run release build
       shell: pwsh
       run: |
         cd SteamDeckProtonDb
-        .\release-build.ps1 -Version "${{ steps.get_version.outputs.MANIFEST_VERSION }}" -SkipTests
+        .\release-build.ps1 -Version "${{ steps.get_version.outputs.MANIFEST_VERSION }}"
         
     - name: Find release package
       id: find_package
       shell: pwsh
       run: |
-        $pextFile = Get-ChildItem -Path "releases" -Filter "*.pext" | Select-Object -First 1
-        if ($pextFile) {
-          # Use forward slashes to keep softprops/action-gh-release happy on Windows
-          $packagePath = $pextFile.FullName -replace '\\','/'
-          echo "PACKAGE_PATH=$packagePath" >> $env:GITHUB_OUTPUT
-          echo "PACKAGE_NAME=$($pextFile.Name)" >> $env:GITHUB_OUTPUT
-        } else {
+        $manifestVersion = "${{ steps.get_version.outputs.MANIFEST_VERSION }}"
+        $pextFiles = @(Get-ChildItem -Path "releases" -Filter "*.pext" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
+        if ($pextFiles.Count -eq 0) {
           Write-Error "No .pext file found in releases directory"
           exit 1
         }
+
+        $underscoreVersion = $manifestVersion -replace '\.', '_'
+        $versionPattern = "(?:^|[^0-9])($([regex]::Escape($underscoreVersion))|$([regex]::Escape($manifestVersion)))(?:[^0-9]|$)"
+        $pextFile = $pextFiles | Where-Object { $_.BaseName -match $versionPattern } | Select-Object -First 1
+        if (-not $pextFile) {
+          Write-Warning "No .pext matched exact version '$manifestVersion'; falling back to newest .pext"
+          $pextFile = $pextFiles[0]
+        }
+
+        # Use forward slashes to keep softprops/action-gh-release happy on Windows
+        $packagePath = $pextFile.FullName -replace '\\','/'
+        echo "PACKAGE_PATH=$packagePath" >> $env:GITHUB_OUTPUT
+        echo "PACKAGE_NAME=$($pextFile.Name)" >> $env:GITHUB_OUTPUT
+        Write-Host "Selected package: $($pextFile.Name)"
 
     - name: Update manifests with release info
       shell: pwsh
@@ -138,11 +150,51 @@ jobs:
         $extensionContent = $extensionContent -replace '(?m)^Version:.*', "Version: $manifestVersion"
         Set-Content "SteamDeckProtonDb/extension.yaml" -Value $extensionContent -Encoding UTF8 -NoNewline
 
-        # Update installer manifest fields with clean version (preserve YAML formatting)
+        # Update or prepend installer manifest entry while preserving release history
         $installerContent = Get-Content $installerPath -Raw
-        $installerContent = $installerContent -replace '(?m)^(\s*)- Version:.*', "`$1- Version: $manifestVersion"
-        $installerContent = $installerContent -replace '(?m)^(\s*)ReleaseDate:.*', "`$1ReleaseDate: $releaseDate"
-        $installerContent = $installerContent -replace '(?m)^(\s*)PackageUrl:.*', "`$1PackageUrl: $packageUrl"
+        $nl = if ($installerContent -match "\r\n") { "`r`n" } else { "`n" }
+        $escapedVersion = [regex]::Escape($manifestVersion)
+
+        if ($installerContent -match "(?m)^\s*-\s*Version:\s*$escapedVersion\b(?!\.)") {
+          Write-Host "Updating existing installer manifest entry for version $manifestVersion"
+          $lines = $installerContent -split "\r?\n"
+          $inTargetEntry = $false
+          for ($i = 0; $i -lt $lines.Length; $i++) {
+            if ($lines[$i] -match "^\s*-\s*Version:\s*(.+?)\s*$") {
+              $inTargetEntry = ($matches[1].Trim() -eq $manifestVersion)
+            } elseif ($inTargetEntry) {
+              if ($lines[$i] -match "^(\s*)ReleaseDate:.*") {
+                $lines[$i] = "$($matches[1])ReleaseDate: $releaseDate"
+              } elseif ($lines[$i] -match "^(\s*)PackageUrl:.*") {
+                $lines[$i] = "$($matches[1])PackageUrl: $packageUrl"
+              } elseif ($lines[$i] -match "^\S") {
+                $inTargetEntry = $false
+              }
+            }
+          }
+          $installerContent = $lines -join $nl
+        } else {
+          Write-Host "Prepending new installer manifest entry for version $manifestVersion"
+          $newEntry = @(
+            "  - Version: $manifestVersion"
+            "    RequiredApiVersion: 6.2.0"
+            "    ReleaseDate: $releaseDate"
+            "    PackageUrl: $packageUrl"
+            "    Changelog:"
+            "      - Release v$version"
+          ) -join $nl
+          $packagesRegex = [regex]::new("(?m)^Packages:[ \t]*(\r?\n|$)")
+          $updatedInstallerContent = $packagesRegex.Replace(
+            $installerContent,
+            [System.Text.RegularExpressions.MatchEvaluator]{ param($m) "Packages:$nl$newEntry$($m.Groups[1].Value)" },
+            1
+          )
+          if ($updatedInstallerContent -eq $installerContent) {
+            Write-Error "Could not find 'Packages:' section in $installerPath"
+            exit 1
+          }
+          $installerContent = $updatedInstallerContent
+        }
         Set-Content $installerPath -Value $installerContent -Encoding UTF8 -NoNewline
 
         # Update addon manifest (preserve YAML formatting with space after colon)
@@ -176,7 +228,7 @@ jobs:
         git checkout $branch
         
         # Re-apply manifest updates (they were staged before checkout)
-        git add docs/addon-manifests/*.yaml SteamDeckProtonDb/extension.yaml
+        git add docs/addon-manifests/*.yaml SteamDeckProtonDb/extension.yaml SteamDeckProtonDb/Properties/AssemblyInfo.cs
         
         # Only commit if there are changes
         if (git diff --staged --quiet) {

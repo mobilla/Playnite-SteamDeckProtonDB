@@ -1,55 +1,83 @@
 # Steam Deck ProtonDB Plugin for Playnite
 
-A Playnite plugin that automatically adds Steam Deck compatibility and ProtonDB ratings to your game library. Organize your games with categories and tags to see what works great on Steam Deck and Linux.
+A Playnite plugin that automatically adds Steam Deck compatibility and ProtonDB ratings to your game library. Organize your games with customizable **Tags**, **Features**, and **ProtonDB links** to see what works great on Steam Deck and Linux.
 
 ## Features
 
-- **Steam Deck Compatibility**: Shows which games are Verified, Playable, or Unsupported on Steam Deck
-- **ProtonDB Ratings**: Adds community-driven Linux compatibility ratings (Platinum, Gold, Silver, Bronze, Borked)
-- **Automatic Organization**: Creates categories and tags for easy filtering
-- **Direct Links**: Adds links to ProtonDB pages for more details
-- **Smart Caching**: Remembers fetched data for 24 hours to avoid repeated lookups
+- **Steam Deck Compatibility**: Fetches official Verified, Playable, and Unsupported ratings from Steam
+- **ProtonDB Ratings**: Fetches community Linux compatibility tiers (Native, Platinum, Gold, Silver, Bronze, Plausible, Borked)
+- **Tags & Features**: Applies customizable tags (e.g., `steamdeck:verified`, `protondb:platinum`) and optional Playnite features (e.g., `Steamdeck Verified`, `Protondb Platinum`)
+- **ProtonDB Links**: Optionally adds a direct link to each game's ProtonDB page
+- **Metadata Provider & Bulk Menu Actions**: Fetch via Playnite's standard Metadata Provider dialog or update games in bulk from the main menu
+- **Optional Non-Steam Matching**: Matches non-Steam games via Steam Store URLs in game links or the Steam Store search API, with opt-in fuzzy matching
+- **Optional Auto-Fetch**: Automatically fetches compatibility status when new games are added during library updates
+- **Persistent Caching & Rate Limiting**: Caches responses on disk (24-hour default TTL) with **Open Cache Directory** and **Clear Cache** controls and configurable API rate limits
 
 ## Installation
 
 1. Download the latest `.pext` file from the [Releases](https://github.com/mobilla/Playnite-SteamDeckProtonDB/releases) page
-2. Double-click the file to install it in Playnite (or drag it to Playnite)
+2. Double-click the file to install it in Playnite (or drag it into Playnite)
 3. Restart Playnite if prompted
-4. The plugin will appear in your list of metadata providers
+4. The plugin will appear in your metadata providers and under **Extensions** → **Steam Deck ProtonDB**
 
 ## Usage
 
-### Fetch Compatibility Data
+### Metadata Provider Download
 
 1. Right-click any game in your library
 2. Select **Edit** → **Download Metadata**
-3. Check the **Steam Deck ProtonDB** provider
-4. Click **Download**
-5. Review and accept the suggested metadata
+3. Select **Steam Deck ProtonDB**
+4. Review and accept the suggested tags, features, and ProtonDB link
 
-The plugin will add:
-- Categories like "Steam Deck - Verified" or "ProtonDB - Platinum"
-- Tags like `steamdeck:verified` or `protondb:gold`
-- A link to the game's ProtonDB page
+### Main Menu Bulk Actions
+
+Open **Playnite Menu** → **Extensions** → **Steam Deck ProtonDB**:
+- **Add Steam Deck/ProtonDB tags and link**: Fetches and applies compatibility data for the currently selected games
+- **Add Steam Deck/ProtonDB tags and link (missing only)**: Updates only selected games that do not yet have Steam Deck/ProtonDB data
+- **Update all games in library**: Runs a bulk update across your entire library (with confirmation prompt)
+
+### Default Tags & Features
+
+All tag prefixes, feature prefixes, and rating labels can be customized in the **Tag & Feature Names** settings tab.
+
+- **Tags** (enabled by default):
+  - Steam Deck: `steamdeck:verified`, `steamdeck:playable`, `steamdeck:unsupported`
+  - ProtonDB: `protondb:native`, `protondb:platinum`, `protondb:gold`, `protondb:silver`, `protondb:bronze`, `protondb:plausible`, `protondb:borked`
+- **Features** (disabled by default; enable in **Tags & Features**):
+  - Steam Deck: `Steamdeck Verified`, `Steamdeck Playable`, `Steamdeck Unsupported`
+  - ProtonDB: `Protondb Native`, `Protondb Platinum`, `Protondb Gold`, `Protondb Silver`, `Protondb Bronze`, `Protondb Plausible`, `Protondb Borked`
+- **Links**: Adds a **ProtonDB** link pointing to `https://www.protondb.com/app/<AppId>`
 
 ### Filter Your Library
 
-After fetching metadata, you can filter your games:
-- **View Steam Deck Verified games**: Filter by "Steam Deck - Verified" category
-- **View ProtonDB Gold games**: Filter by "ProtonDB - Gold" category
-- **Use tags for quick searches**: Search for `steamdeck:verified` or `protondb:platinum`
+After fetching metadata, filter your library using Playnite's filter panel or search bar:
+- **By Tag**: Filter or search for tags such as `steamdeck:verified`, `steamdeck:playable`, `protondb:native`, or `protondb:platinum`
+- **By Feature** (when **Enable Features** is turned on): Filter by features such as `Steamdeck Verified`, `Protondb Native`, or `Protondb Gold`
 
 ## Configuration
 
-Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings** → **Steam Deck ProtonDB**
+Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings** → **Metadata sources** → **Steam Deck ProtonDB**
 
-### Available Options
-
-- **Enable Steam Deck Categories**: Add Steam Deck compatibility categories and tags
-- **Enable ProtonDB Categories**: Add ProtonDB tier categories and tags
-- **Enable ProtonDB Link**: Add a link to the game's ProtonDB page
-- **Enable Tags**: Add searchable tags (requires categories to be enabled)
-- **Cache Duration**: How long to remember fetched data (default: 24 hours)
+- **Metadata**:
+  - **Enable Steam Deck Sync**: Fetch Steam Deck compatibility status
+  - **Enable ProtonDB Sync**: Fetch ProtonDB compatibility tiers
+  - **Enable ProtonDB Link**: Add a link to the game's ProtonDB page
+  - **Auto-fetch status when games are added to library**: Automatically fetch metadata for newly added games on library updates
+  - **Try to match non-Steam games to Steam App IDs**: Match non-Steam games using Steam Store links or the Steam Store search API
+  - **Allow fuzzy matching for non-Steam games**: Opt-in normalized name matching when exact name lookup does not find a match
+- **Tags & Features**:
+  - **Enable Tags**: Apply Steam Deck and ProtonDB tags (enabled by default)
+  - **Enable Features**: Apply Steam Deck and ProtonDB features (disabled by default)
+- **Tag & Feature Names**:
+  - Customize tag prefixes, feature prefixes, and individual Steam Deck and ProtonDB rating names
+- **Cache**:
+  - **Use persistent file cache**: Store API responses on disk across restarts (recommended)
+  - **Cache TTL (minutes)**: Cache lifetime before fetching fresh data (default: `1440` minutes / 24 hours; set to `0` to bypass cache)
+  - **Open Cache Directory** / **Clear Cache**: Inspect or delete cached `.json` files directly from settings
+- **Advanced**:
+  - **ProtonDB Rate Limit (ms)** (default: `1000` ms) and **Steam Store Rate Limit (ms)** (default: `600` ms, minimum `100` ms)
+  - **Progress Delay (ms)**: Optional per-game delay for debugging progress notifications (default: `0`)
+  - **ProtonDB API URL**: Configurable endpoint template using `{0}` for the Steam App ID
 
 ## Troubleshooting
 
@@ -59,18 +87,19 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
 - Check that the plugin is enabled in Add-ons settings
 
 ### No data is being fetched
-- Ensure the game has a Steam App ID (the plugin only works with Steam games)
+- Steam games are matched automatically using their Steam App ID
+- For non-Steam games, open plugin settings (**Metadata** tab) and enable **Try to match non-Steam games to Steam App IDs** (and optionally **Allow fuzzy matching for non-Steam games**), or add a Steam Store URL to the game's links
 - Check your internet connection
-- View Playnite's log file for error details (Menu → About Playnite → Open → Log file)
+- View Playnite's log file for error details (**Menu** → **About Playnite** → **Open** → **Log file**)
 
 ### Data seems outdated
-- The plugin caches data for 24 hours to avoid excessive API calls
-- To refresh, increase the cache duration to force a new fetch, or clear the cache by reinstalling the plugin
+- The plugin caches responses for 24 hours (`1440` minutes) by default to avoid excessive API calls
+- To force a fresh fetch, open plugin settings → **Cache** tab and click **Clear Cache**, or temporarily lower **Cache TTL (minutes)** to `0` before refreshing
 
 ### Slow metadata downloads
-- The plugin respects API rate limits to be a good citizen
-- Fetching many games at once will take longer due to rate limiting
-- First fetch takes 1-2 seconds per game; cached data returns instantly
+- The plugin enforces configurable API rate limits (`1000` ms for ProtonDB and `600` ms for Steam Store by default)
+- Fetching many uncached games at once takes longer due to rate limiting, while cached games return immediately
+- You can adjust rate limits in the **Advanced** settings tab (minimum `100` ms)
 
 ## What Data Comes From Where
 

@@ -590,19 +590,74 @@ namespace SteamDeckProtonDb
         }
     }
 
+    internal interface IMetadataDatabaseAdapter
+    {
+        IEnumerable<Tag> GetTags();
+        void AddTag(Tag tag);
+        IEnumerable<GameFeature> GetFeatures();
+        void AddFeature(GameFeature feature);
+    }
+
     public class MetadataUpdater
     {
-        private readonly SteamDeckProtonDb plugin;
+        private sealed class PlayniteDatabaseAdapter : IMetadataDatabaseAdapter
+        {
+            private readonly SteamDeckProtonDb plugin;
+
+            public PlayniteDatabaseAdapter(SteamDeckProtonDb plugin)
+            {
+                this.plugin = plugin;
+            }
+
+            public IEnumerable<Tag> GetTags()
+            {
+                return plugin?.PlayniteApi?.Database?.Tags;
+            }
+
+            public void AddTag(Tag tag)
+            {
+                if (tag == null)
+                {
+                    return;
+                }
+
+                plugin?.PlayniteApi?.Database?.Tags?.Add(tag);
+            }
+
+            public IEnumerable<GameFeature> GetFeatures()
+            {
+                return plugin?.PlayniteApi?.Database?.Features;
+            }
+
+            public void AddFeature(GameFeature feature)
+            {
+                if (feature == null)
+                {
+                    return;
+                }
+
+                plugin?.PlayniteApi?.Database?.Features?.Add(feature);
+            }
+        }
+
+        private readonly IMetadataDatabaseAdapter database;
         private readonly SteamDeckProtonDbSettings settings;
         private static readonly Playnite.SDK.ILogger logger = Playnite.SDK.LogManager.GetLogger();
         private Dictionary<Guid, Tag> tagsById;
         private Dictionary<string, Tag> tagsByName;
+        private bool hasTagDatabase;
         private Dictionary<Guid, GameFeature> featuresById;
         private Dictionary<string, GameFeature> featuresByName;
+        private bool hasFeatureDatabase;
 
         public MetadataUpdater(SteamDeckProtonDb plugin, SteamDeckProtonDbSettings settings = null)
+            : this(new PlayniteDatabaseAdapter(plugin), settings)
         {
-            this.plugin = plugin;
+        }
+
+        internal MetadataUpdater(IMetadataDatabaseAdapter database, SteamDeckProtonDbSettings settings = null)
+        {
+            this.database = database;
             this.settings = settings;
         }
 
@@ -616,11 +671,14 @@ namespace SteamDeckProtonDb
             tagsById = new Dictionary<Guid, Tag>();
             tagsByName = new Dictionary<string, Tag>(StringComparer.OrdinalIgnoreCase);
 
-            var dbTags = plugin?.PlayniteApi?.Database?.Tags;
+            var dbTags = database?.GetTags();
             if (dbTags == null)
             {
+                hasTagDatabase = false;
                 return;
             }
+
+            hasTagDatabase = true;
 
             foreach (var tag in dbTags)
             {
@@ -651,11 +709,14 @@ namespace SteamDeckProtonDb
             featuresById = new Dictionary<Guid, GameFeature>();
             featuresByName = new Dictionary<string, GameFeature>(StringComparer.OrdinalIgnoreCase);
 
-            var dbFeatures = plugin?.PlayniteApi?.Database?.Features;
+            var dbFeatures = database?.GetFeatures();
             if (dbFeatures == null)
             {
+                hasFeatureDatabase = false;
                 return;
             }
+
+            hasFeatureDatabase = true;
 
             foreach (var feature in dbFeatures)
             {
@@ -693,8 +754,8 @@ namespace SteamDeckProtonDb
             if (dryRun)
             {
                 // Log what would be done without modifying the game.
-                System.Diagnostics.Debug.WriteLine($"[DRY RUN] Would add tags: {string.Join(", ", result.Tags)}");
-                System.Diagnostics.Debug.WriteLine($"[DRY RUN] Would add features: {string.Join(", ", result.Features)}");
+                System.Diagnostics.Debug.WriteLine($"[DRY RUN] Would add tags: {string.Join(", ", result.Tags ?? Enumerable.Empty<string>())}");
+                System.Diagnostics.Debug.WriteLine($"[DRY RUN] Would add features: {string.Join(", ", result.Features ?? Enumerable.Empty<string>())}");
                 if (!string.IsNullOrEmpty(result.ProtonDbUrl))
                 {
                     System.Diagnostics.Debug.WriteLine($"[DRY RUN] Would add link to: {result.ProtonDbUrl}");
@@ -719,8 +780,7 @@ namespace SteamDeckProtonDb
                 if (desiredTags.Count > 0)
                 {
                     logger.Debug($"Adding tags - game.Tags is null: {game.TagIds == null}");
-                    var dbTags = plugin?.PlayniteApi?.Database?.Tags;
-                    if (dbTags != null)
+                    if (hasTagDatabase && database != null)
                     {
                         foreach (var tagName in desiredTags)
                         {
@@ -733,7 +793,11 @@ namespace SteamDeckProtonDb
                             if (!tagsByName.TryGetValue(tagName, out var tag))
                             {
                                 tag = new Tag { Name = tagName };
-                                dbTags.Add(tag);
+                                if (tag.Id == Guid.Empty)
+                                {
+                                    tag.Id = Guid.NewGuid();
+                                }
+                                database.AddTag(tag);
                                 tagsById[tag.Id] = tag;
                                 tagsByName[tag.Name] = tag;
                             }
@@ -768,8 +832,7 @@ namespace SteamDeckProtonDb
                 if (desiredFeatures.Count > 0)
                 {
                     logger.Debug($"Adding features - game.FeatureIds is null: {game.FeatureIds == null}");
-                    var dbFeatures = plugin?.PlayniteApi?.Database?.Features;
-                    if (dbFeatures != null)
+                    if (hasFeatureDatabase && database != null)
                     {
                         foreach (var featureName in desiredFeatures)
                         {
@@ -782,7 +845,11 @@ namespace SteamDeckProtonDb
                             if (!featuresByName.TryGetValue(featureName, out var feature))
                             {
                                 feature = new GameFeature { Name = featureName };
-                                dbFeatures.Add(feature);
+                                if (feature.Id == Guid.Empty)
+                                {
+                                    feature.Id = Guid.NewGuid();
+                                }
+                                database.AddFeature(feature);
                                 featuresById[feature.Id] = feature;
                                 featuresByName[feature.Name] = feature;
                             }
