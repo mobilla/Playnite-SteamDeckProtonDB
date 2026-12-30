@@ -1,83 +1,22 @@
 # Rate Limiting Guide
 
-## TL;DR
-- **ProtonDB**: 1 req/sec with 3 retries, 10s timeout, circuit breaker
-- **Steam Store**: ~100 req/min with same resilience patterns
-- **Usage**: Wrap API calls in `rateLimiter.ExecuteProtonDbAsync()` or `ExecuteSteamStoreAsync()`
-- **Config**: Edit `RateLimiterService.cs` to adjust limits
+Change the minimum time between requests in the plugin's **Advanced** settings tab. Both settings accept a minimum of 100 ms.
 
-## Usage Example
+| Setting | Default spacing | Approximate maximum at the default |
+|---------|-----------------|------------------------------------|
+| ProtonDB Rate Limit (ms) | 1000 ms | 60 requests per minute |
+| Steam Store Rate Limit (ms) | 600 ms | 100 requests per minute |
 
-```csharp
-public async Task<MyData> FetchDataAsync(string id, CancellationToken ct = default)
-{
-    try
-    {
-        var response = await rateLimiter.ExecuteProtonDbAsync(
-            async token => await http.GetAsync($"https://api.example.com/{id}", token), ct);
-        
-        return response.IsSuccessStatusCode ? ParseData(await response.Content.ReadAsStringAsync()) : DefaultValue;
-    }
-    catch (Polly.CircuitBreaker.BrokenCircuitException) { return DefaultValue; } // Service down
-    catch (Polly.Retry.RetryExhaustedException) { return DefaultValue; }         // All retries failed
-    catch (Polly.TimeoutRejectedException) { return DefaultValue; }              // 10s timeout
-}
-```
+Steam Deck compatibility and Steam Store search share the Steam request limit. Metadata downloads and bulk updates share the same limiters. A fresh cache entry avoids a request, so an update across many uncached games can take longer.
 
-## Rate Limits
+## Retry and timeout behavior
 
-| Service | Pacing | Retries | Timeout | Circuit Breaker |
-|---------|--------|---------|---------|-----------------|
-| ProtonDB | 1000ms (~60/min) | 3x exponential (200-800ms) | 10s | 50% failure, 2min recovery |
-| Steam Store | 600ms (~100/min) | 3x exponential (200-800ms) | 10s | 50% failure, 2min recovery |
+- Each request attempt has a 10-second timeout. The pipeline can retry up to three times on HTTP 429, HTTP 5xx, network errors, and Polly timeouts, subject to cancellation and the circuit breaker.
+- Retries use exponential backoff with jitter, starting from a base delay of 200 ms. A server's `Retry-After` header can set the delay, capped at 60 seconds.
+- Each service has its own circuit breaker. It opens for two minutes when at least half of the sampled requests fail with network errors or HTTP 5xx, with a minimum of five requests in a one-minute sampling window.
 
-## Implementation Details
+If requests time out or a circuit opens, check the Playnite log for the affected service.
 
-### Architecture
-- **RateLimiterService.cs**: Centralized resilience/pacing service
-- **Custom rate gate**: Lightweight min-interval pacing (no Polly.RateLimiting dependency)
-- **Polly pipelines**: Retry + Circuit Breaker + Timeout per service
-- **Integration**: ProtonDbClient and SteamDeckSource use the service
+## Integration
 
-### How It Works
-
-1. **Pacing Gate** (Min-Interval Token):
-   - Lightweight min-interval gate per service
-   - ProtonDB: wait up to 1000ms since last call; Steam: 600ms
-   - Prevents bursts without additional dependencies
-
-2. **Retry Strategy** (Exponential Backoff):
-   - Retries on transient failures (5xx, 429, timeouts)
-   Architecture
-
-- **RateLimiterService.cs**: Centralized Polly pipelines (Retry + Circuit Breaker + Timeout)
-- **Pacing**: Custom min-interval gates (1000ms ProtonDB, 600ms Steam)
-- **Integration**: Works with existing FileCacheManager (24h TTL) and mocked HTTP handlers
-- **Error handling**: Retries transient failures (5xx, 429), fails fast on 4xx
-**"timeout" errors**
-- API took more than 10 seconds
-- Transient network issue
-- Will retry automatically
-- Consider checking network connection
-
-### Debug Logging
-
-Check Playnite logs for rate limiting events:
-
-```
-[DEBUG] ProtonDB resilience pipeline built: 3 retries, CB at 50% failure, 10s timeout
-[DEBUG] ProtonDB API call for appId 123: https://www.protondb.com/api/v1/reports/summaries/123.json
-[DEBUG] ProtonDB API response for appId 123: 200
-[DEBUG] Steam Store resilience pipeline built: 3 retries, CB at 50% failure, 10s timeout
-[DEBUG] Steam API circuit breaker open - service temporarily unavailable for appId 456
-```
-
-## Configuration
-
-Edit [RateLimiterService.cs](../SteamDeckProtonDb/RateLimiterService.cs) to adjust:
-- Pacing gates: `FromMilliseconds(1000)` or `(600)` 
-- Retries: `MaxRetryAttempts = 3`, `Delay = FromMilliseconds(200)`
-- Circuit breaker: `FailureRatio = 0.5`, `BreakDuration = FromMinutes(2)`
-- Timeout: `Timeout = FromSeconds(10)`
-
-**References**: [Polly GitHub](https://github.com/App-vNext/Polly) | [Circuit Breaker](https://github.com/App-vNext/Polly/wiki/Circuit-Breaker) |
+[RateLimiterService.cs](../SteamDeckProtonDb/RateLimiterService.cs) provides `ExecuteProtonDbAsync` and `ExecuteSteamStoreAsync`. Pass the operation's cancellation token to the limiter and use the token it supplies for the HTTP request. Callers should handle unsuccessful response statuses and dispose the returned HTTP response.

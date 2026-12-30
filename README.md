@@ -9,7 +9,7 @@ A Playnite plugin that automatically adds Steam Deck compatibility and ProtonDB 
 - **Tags & Features**: Applies customizable tags (e.g., `steamdeck:verified`, `protondb:platinum`) and optional Playnite features (e.g., `Steamdeck Verified`, `Protondb Platinum`)
 - **ProtonDB Links**: Optionally adds a direct link to each game's ProtonDB page
 - **Metadata Provider & Bulk Menu Actions**: Fetch via Playnite's standard Metadata Provider dialog or update games in bulk from the main menu
-- **Optional Non-Steam Matching**: Matches non-Steam games via Steam Store URLs in game links or the Steam Store search API, with opt-in fuzzy matching
+- **Optional Non-Steam Matching**: When enabled, matches non-Steam games via Steam Store URLs in game links or the Steam Store search API, with opt-in fuzzy matching
 - **Optional Auto-Fetch**: Automatically fetches compatibility status when new games are added during library updates
 - **Persistent Caching & Rate Limiting**: Caches responses on disk (24-hour default TTL) with **Open Cache Directory** and **Clear Cache** controls and configurable API rate limits
 
@@ -75,20 +75,20 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
   - **Cache TTL (minutes)**: Cache lifetime before fetching fresh data (default: `1440` minutes / 24 hours; set to `0` to bypass cache)
   - **Open Cache Directory** / **Clear Cache**: Inspect or delete cached `.json` files directly from settings
 - **Advanced**:
-  - **ProtonDB Rate Limit (ms)** (default: `1000` ms) and **Steam Store Rate Limit (ms)** (default: `600` ms, minimum `100` ms)
+  - **ProtonDB Rate Limit (ms)** (default: `1000` ms) and **Steam Store Rate Limit (ms)** (default: `600` ms). Both have a minimum of `100` ms.
   - **Progress Delay (ms)**: Optional per-game delay for debugging progress notifications (default: `0`)
   - **ProtonDB API URL**: Configurable endpoint template using `{0}` for the Steam App ID
 
 ## Troubleshooting
 
 ### Plugin doesn't appear in metadata providers
-- Make sure you have Playnite 6.2.0 or later
+- Make sure your Playnite installation supports extension API 6.2.0 or later
 - Try restarting Playnite
 - Check that the plugin is enabled in Add-ons settings
 
 ### No data is being fetched
 - Steam games are matched automatically using their Steam App ID
-- For non-Steam games, open plugin settings (**Metadata** tab) and enable **Try to match non-Steam games to Steam App IDs** (and optionally **Allow fuzzy matching for non-Steam games**), or add a Steam Store URL to the game's links
+- For non-Steam games, open plugin settings (**Metadata** tab) and enable **Try to match non-Steam games to Steam App IDs**. Add a Steam Store URL to the game's links for a direct match, or enable **Allow fuzzy matching for non-Steam games** to broaden title matching.
 - Check your internet connection
 - View Playnite's log file for error details (**Menu** → **About Playnite** → **Open** → **Log file**)
 
@@ -126,5 +126,4 @@ This plugin is open source under the MIT License. See [LICENSE](LICENSE) for det
 
 ---
 
-**Version**: 1.0.0  
-**License**: MIT
+See the [changelog](CHANGELOG.md) for changes by version.

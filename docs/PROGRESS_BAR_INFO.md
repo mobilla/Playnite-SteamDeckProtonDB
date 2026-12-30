@@ -3,13 +3,13 @@
 ## TL;DR
 - **Metadata provider** (`SteamDeckProtonDbProvider.cs`): No custom progress - Playnite controls the UI
 - **Menu item** (`AddTagsAndLinksToGames`): Shows custom progress dialog with cancel button
-- Metadata methods fetch synchronously with 15s timeout, use cache when available
 
 ## Implementation
 
 ### Metadata Provider (OnDemandMetadataProvider)
 - Methods: `GetTags()`, `GetFeatures()`, `GetLinks()`
-- Returns data synchronously (uses `.Wait()` with 15s timeout)
+- The provider returns data synchronously and uses cached metadata when available.
+- It links Playnite's cancellation token to separate deadlines of 10 seconds for App ID lookup and 15 seconds for metadata fetching.
 - Playnite shows its own progress dialog automatically
 - Cannot show custom progress dialogs
 
@@ -18,6 +18,7 @@
 - Shows progress via `ActivateGlobalProgress()`:
   - Title, progress bar (X/Y games), cancel button
   - Updates per game
+  - Passes the dialog's cancellation token to App ID lookup and metadata fetching
   - Uses `BufferedUpdate()` to batch database changes
 
 ## Troubleshooting
