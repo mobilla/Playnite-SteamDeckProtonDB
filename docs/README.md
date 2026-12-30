@@ -1,13 +1,12 @@
-# Documentation Archive
+# Documentation
 
-This folder contains detailed reference documentation and historical records for the Steam Deck & ProtonDB plugin.
+This folder contains the developer guide and implementation notes for the Steam Deck & ProtonDB plugin.
 
 ## Contents
 
 - **[RATE_LIMITING.md](RATE_LIMITING.md)** - Complete guide for rate limiting (usage, config, troubleshooting)
 - **[PROGRESS_BAR_INFO.md](PROGRESS_BAR_INFO.md)** - Progress indicator implementation notes
-- **[plugin-plan.md](plugin-plan.md)** - Original plugin planning document
-- **[MISSING_FEATURES.md](MISSING_FEATURES.md)** - Feature tracking document
+- **[DEVELOPERS.md](DEVELOPERS.md)** - Build, test, and release instructions
 
 ## Quick Start
 

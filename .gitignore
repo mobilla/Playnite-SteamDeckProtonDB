@@ -38,6 +38,7 @@ TestResults/
 *.snupkg
 *.nuget.props
 *.nuget.targets
+nuget.exe
 
 # NuGet directory
 packages/

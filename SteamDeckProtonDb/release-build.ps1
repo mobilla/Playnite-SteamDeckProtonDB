@@ -10,6 +10,7 @@ $parentRoot = Split-Path -Parent $scriptRoot
 $solution = Join-Path $scriptRoot 'SteamDeckProtonDb.sln'
 $proj = Join-Path $scriptRoot 'SteamDeckProtonDb.csproj'
 $extensionYaml = Join-Path $scriptRoot 'extension.yaml'
+$assemblyInfo = Join-Path $scriptRoot 'Properties\AssemblyInfo.cs'
 $releaseDir = Join-Path $scriptRoot 'bin' 'Release'
 $packageDir = Join-Path $scriptRoot 'package'
 $releasesDir = Join-Path $parentRoot 'releases'
@@ -35,6 +36,40 @@ function Update-Yaml {
     }
     Set-Content -Path $Path -Value $content -Encoding UTF8 -NoNewline
     Write-Host "Updated $Path - New values: $($Updates.Keys -join ', ')"
+}
+
+function ConvertTo-AssemblyVersion {
+    param([string]$InputVersion)
+    $clean = ($InputVersion -replace '^[vV]', '') -replace '-.*$', ''
+    $parts = @($clean -split '\.')
+    if ($parts.Count -lt 2 -or $parts.Count -gt 4 -or ($parts | Where-Object { $_ -notmatch '^\d+$' })) {
+        throw "Invalid version format for AssemblyVersion: '$InputVersion' (expected 2 to 4 numeric parts like 1.2, 1.2.3, or 1.2.3.4)"
+    }
+    while ($parts.Count -lt 4) {
+        $parts += '0'
+    }
+    return ($parts -join '.')
+}
+
+function Update-AssemblyInfo {
+    param([string]$Path, [string]$AssemblyVersion)
+    if (-not (Test-Path $Path)) {
+        Write-Error "AssemblyInfo.cs not found at: $Path"
+        exit 1
+    }
+    $content = Get-Content -Path $Path -Raw
+    $updated = $content -replace '(?m)^(\s*)\[assembly:\s*AssemblyVersion\("[^"]*"\)\]', "`$1[assembly: AssemblyVersion(`"$AssemblyVersion`")]"
+    $updated = $updated -replace '(?m)^(\s*)\[assembly:\s*AssemblyFileVersion\("[^"]*"\)\]', "`$1[assembly: AssemblyFileVersion(`"$AssemblyVersion`")]"
+
+    $escapedVersion = [regex]::Escape($AssemblyVersion)
+    if ($updated -notmatch "(?m)^\s*\[assembly:\s*AssemblyVersion\(`"$escapedVersion`"\)\]" -or
+        $updated -notmatch "(?m)^\s*\[assembly:\s*AssemblyFileVersion\(`"$escapedVersion`"\)\]") {
+        Write-Error "Failed to update AssemblyVersion/AssemblyFileVersion in $Path to $AssemblyVersion"
+        exit 1
+    }
+
+    Set-Content -Path $Path -Value $updated -Encoding UTF8 -NoNewline
+    Write-Host "Updated $Path - AssemblyVersion & AssemblyFileVersion: $AssemblyVersion" -ForegroundColor Green
 }
 
 function Validate-Files {
@@ -181,6 +216,14 @@ if ($Version) {
         Write-Error "Failed to update extension.yaml version. Expected: $Version, Got: $verifyVersion"
         exit 1
     }
+
+    try {
+        $assemblyVersion = ConvertTo-AssemblyVersion -InputVersion $Version
+    } catch {
+        Write-Error $_
+        exit 1
+    }
+    Update-AssemblyInfo -Path $assemblyInfo -AssemblyVersion $assemblyVersion
 }
 
 # Clean previous builds
@@ -189,18 +232,25 @@ dotnet clean $proj -c Release 2>&1 | Out-Null
 
 # Restore NuGet packages
 Write-Host "Restoring NuGet packages..." -ForegroundColor Cyan
-$nugetPath = Join-Path $scriptRoot 'nuget.exe'
-if (-not (Test-Path $nugetPath)) {
-    Write-Host "Downloading nuget.exe..."
-    $url = 'https://dist.nuget.org/win-x86-commandline/latest/nuget.exe'
-    try {
-        Invoke-WebRequest -Uri $url -OutFile $nugetPath -UseBasicParsing
-    } catch {
-        Write-Error "Failed to download nuget.exe: $_"
-        exit 1
+$packagesDir = Join-Path $scriptRoot 'packages'
+$nugetCmd = Get-Command nuget -ErrorAction SilentlyContinue
+if ($nugetCmd) {
+    $nugetPath = $nugetCmd.Source
+    Write-Host "Using nuget from PATH: $nugetPath"
+} else {
+    $nugetPath = Join-Path $scriptRoot 'nuget.exe'
+    if (-not (Test-Path $nugetPath)) {
+        Write-Host "Downloading nuget.exe..."
+        $url = 'https://dist.nuget.org/win-x86-commandline/latest/nuget.exe'
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $nugetPath -UseBasicParsing
+        } catch {
+            Write-Error "Failed to download nuget.exe: $_"
+            exit 1
+        }
     }
 }
-& $nugetPath restore $solution
+& $nugetPath restore $solution -PackagesDirectory $packagesDir
 if ($LASTEXITCODE -ne 0) {
     Write-Error "nuget restore failed with exit code $LASTEXITCODE"
     exit 1
@@ -212,7 +262,7 @@ if (-not $SkipTests) {
     $testProj = Join-Path $parentRoot 'SteamDeckProtonDb.Tests' 'SteamDeckProtonDb.Tests.csproj'
     Push-Location (Split-Path $testProj -Parent)
     try {
-        dotnet run --configuration Release
+        dotnet run --configuration Release -- --noresult
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Tests failed with exit code $LASTEXITCODE"
             exit 1

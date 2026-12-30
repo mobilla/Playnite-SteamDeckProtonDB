@@ -113,6 +113,31 @@ namespace SteamDeckProtonDb.Tests
         }
 
         [Test]
+        public void NativeProtonDb_DefaultRating_MapsCorrectly()
+        {
+            var protonResult = new ProtonDbResult { Tier = ProtonDbTier.Native, Url = "https://protondb.com/app/999" };
+            var result = processor.Map(999, SteamDeckCompatibility.Unknown, protonResult);
+
+            Assert.AreEqual(7, (int)ProtonDbTier.Native);
+            Assert.Contains("protondb:native", result.Tags);
+            Assert.Contains("Protondb Native", result.Features);
+            Assert.AreEqual("https://protondb.com/app/999", result.ProtonDbUrl);
+        }
+
+        [Test]
+        public void NativeProtonDb_CustomRating_MapsCorrectly()
+        {
+            var customSettings = new SteamDeckProtonDbSettings { ProtonDbNativeRating = "Linux Native" };
+            var customProcessor = new MetadataProcessor(customSettings);
+            var protonResult = new ProtonDbResult { Tier = ProtonDbTier.Native, Url = "https://protondb.com/app/999" };
+
+            var result = customProcessor.Map(999, SteamDeckCompatibility.Unknown, protonResult);
+
+            Assert.Contains("protondb:linux native", result.Tags);
+            Assert.Contains("Protondb Linux Native", result.Features);
+        }
+
+        [Test]
         public void CombinedVerifiedAndPlatinum_MapsBothCorrectly()
         {
             var protonResult = new ProtonDbResult { Tier = ProtonDbTier.Platinum, Url = "https://protondb.com/app/123" };

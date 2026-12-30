@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: Setup NuGet
+      uses: NuGet/setup-nuget@v2
+
+    - name: Restore NuGet packages
+      shell: pwsh
+      run: |
+        nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Build plugin
+      shell: pwsh
+      run: dotnet build SteamDeckProtonDb/SteamDeckProtonDb.csproj --no-restore
+
+    - name: Verify XAML output exists
+      shell: pwsh
+      run: |
+        $xamlPath = "SteamDeckProtonDb/bin/Debug/SteamDeckProtonDbSettingsView.xaml"
+        if (-not (Test-Path $xamlPath)) {
+          Write-Error "Expected XAML output missing: $xamlPath"
+          exit 1
+        }
+        Write-Host "Verified XAML output: $xamlPath"
+
+    - name: Build tests
+      shell: pwsh
+      run: dotnet build SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj --no-restore
+
+    - name: Run tests
+      shell: pwsh
+      run: dotnet run --no-build --project SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj -- --noresult

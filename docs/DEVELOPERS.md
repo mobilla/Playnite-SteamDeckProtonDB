@@ -6,6 +6,7 @@ This guide is for developers who want to build, test, or contribute to the Steam
 
 - [Building from Source](#building-from-source)
 - [Testing](#testing)
+- [Releasing](#releasing)
 - [Architecture](#architecture)
 - [API Endpoints](#api-endpoints)
 - [Known Limitations](#known-limitations)
@@ -15,9 +16,9 @@ This guide is for developers who want to build, test, or contribute to the Steam
 
 ### Prerequisites
 
-- Visual Studio 2019 or later (or Visual Studio Code with C# extension)
-- .NET Framework 4.6.2 SDK
+- Windows with the .NET 8 SDK and the .NET Framework 4.6.2 targeting pack
 - PowerShell 5.1 or later
+- NuGet CLI on PATH for the manual build. The build script downloads it when needed.
 
 ### Quick Build
 
@@ -41,17 +42,12 @@ This script automatically:
 If you prefer to build manually:
 
 ```powershell
-# Restore packages
-cd SteamDeckProtonDb
-dotnet restore
-
-# Build the plugin
-dotnet build
-
-# Build and run tests
-cd ../SteamDeckProtonDb.Tests
-dotnet build
-dotnet run
+# Run from the repository root
+nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
+dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
+dotnet build SteamDeckProtonDb/SteamDeckProtonDb.csproj --no-restore
+dotnet build SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj --no-restore
+dotnet run --no-build --project SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
 ```
 
 ## Testing
@@ -79,6 +75,18 @@ cd SteamDeckProtonDb
 ```
 
 Test results are saved to `TestResult.xml` in the test project directory.
+
+## Releasing
+
+1. Make sure [CHANGELOG.md](../CHANGELOG.md) has entries under the version you plan to tag, for example `## 1.1.0`. If the entries are under `Unreleased`, rename that heading. Playnite shows these entries to users.
+2. Merge to `main`.
+3. Tag that commit and push the tag to GitHub: `git tag v1.1.0` then `git push origin v1.1.0`.
+
+The release workflow builds and tests the plugin, creates a GitHub Release, adds the version to the installer manifest, verifies the manifests and pushes them to `main`. If verification fails, nothing is pushed and users are not offered the update; the GitHub Release already exists.
+
+### Prereleases
+
+A tag with a suffix, such as `v1.1.0-rc1`, creates a GitHub prerelease and leaves the manifests alone, so Playnite does not offer it to anyone. Testers install the `.pext` by hand. It reports itself as `1.1.0`, so Playnite will not offer them the final `1.1.0` as an update; they need to install that by hand too.
 
 ## Architecture
 
@@ -108,21 +116,20 @@ The plugin uses Polly-based rate limiting to respect API limits:
 
 - **ProtonDB**: 1 request per second (1000ms pacing) with 3 retries, 10s timeout, circuit breaker
 - **Steam Deck API**: ~100 requests per minute (600ms pacing) with same resilience patterns
-- **Retry Strategy**: Exponential backoff (200-800ms) for transient failures (5xx, 429, timeouts)
+- **Retry Strategy**: Exponential backoff with jitter for transient failures. The limiter honors `Retry-After` delays up to 60 seconds.
 - **Circuit Breaker**: Opens after 50% failure rate, 2-minute recovery period
-- **Timeout**: All operations timeout after 10 seconds to prevent hanging
+- **Timeout**: Each attempt has a 10-second timeout
 
 See [RATE_LIMITING.md](RATE_LIMITING.md) for detailed configuration.
 
 ### Error Handling
 
 The plugin gracefully handles errors with comprehensive resilience patterns:
-- Network failures fall back to cached data or return `Unknown` status
+- Fresh cache entries avoid network requests. Transient network failures return an unavailable result and are skipped by the cache.
 - Automatic retry with exponential backoff for transient failures
 - Circuit breaker protection when services are degraded
 - Invalid AppIds are skipped gracefully
 - Malformed API responses use fallback parsing strategies
-- All operations timeout after 10 seconds to prevent hanging
 
 ## API Endpoints
 
@@ -144,7 +151,7 @@ The plugin calls the following public APIs:
 - **Endpoint**: `https://www.protondb.com/api/v1/reports/summaries/{appid}.json`
 - **Rate limit**: 1 request per second (1000ms pacing)
 - **Resilience**: 3 retries with exponential backoff, circuit breaker, 10s timeout
-- **Response format**: JSON with `tier` field (Platinum, Gold, Silver, Bronze, Borked)
+- **Response format**: JSON with `tier` field. The plugin supports Native, Platinum, Gold, Silver, Bronze, Plausible, and Borked.
 
 ### 3. Steam Store Search API (optional, for non-Steam game matching)
 
@@ -152,14 +159,14 @@ The plugin calls the following public APIs:
 - **Usage**: Attempts to match non-Steam games to Steam AppIDs by title
 - **Rate limit**: Same as Steam Deck API (~100 req/min)
 
-Both APIs are public and free to use. The plugin implements comprehensive rate limiting and resilience patterns to be a good API citizen.
+Steam Deck compatibility and Steam Store search share the same Steam request limiter.
 
 ## Known Limitations
 
 ### Technical Limitations
 
 - The plugin requires a valid Steam AppId to fetch data (not all games have Steam AppIds)
-- Metadata fetching is on-demand (not automatic bulk updates)
+- Metadata can be fetched on demand, through bulk menu actions, or automatically for newly added games when auto-fetch is enabled
 - Steam Deck compatibility data may lag behind official Steam Store updates
 - ProtonDB data depends on community reports and may not reflect the latest game versions or Proton releases
 

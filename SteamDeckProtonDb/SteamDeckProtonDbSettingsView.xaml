@@ -8,7 +8,7 @@
     <Grid Margin="12">
         <TabControl>
             <!-- Metadata Tab -->
-            <TabItem Header="Metadata">
+            <TabItem Header="{DynamicResource LOC_SteamDeckProtonDb_Tab_Metadata}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12,12,12,12">
                         <!-- Steam Deck Settings -->
@@ -29,9 +29,9 @@
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_ProtonDbSectionDesc}" FontSize="11" Foreground="Gray" Margin="0,0,0,16"/>
                         
                         <!-- Auto-Fetch Settings -->
-                        <TextBlock Text="Automation" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutomationHeader}" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
                         <CheckBox IsChecked="{Binding AutoFetchOnLibraryUpdate}" Margin="0,0,0,8">
-                            <TextBlock Text="Auto-fetch status when games are added to library"/>
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchOnLibraryUpdate}"/>
                         </CheckBox>
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchDesc}" FontSize="11" Foreground="Gray"/>
 
@@ -49,7 +49,7 @@
             </TabItem>
 
             <!-- Tags & Features Tab -->
-            <TabItem Header="Tags &amp; Features">
+            <TabItem Header="{DynamicResource LOC_SteamDeckProtonDb_Tab_TagsFeatures}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12,12,12,12">
                         <!-- Tags Settings -->
@@ -123,6 +123,10 @@
                         <!-- ProtonDB Rating Names -->
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_ProtonDbRatingNamesHeader}" FontWeight="Bold" FontSize="12" Margin="0,8,0,8"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_NativeRating}" VerticalAlignment="Center" Width="120" Margin="0,0,10,0"/>
+                            <TextBox Text="{Binding ProtonDbNativeRating}" Width="200"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_PlatinumRating}" VerticalAlignment="Center" Width="120" Margin="0,0,10,0"/>
                             <TextBox Text="{Binding ProtonDbPlatinumRating}" Width="200"/>
                         </StackPanel>
@@ -151,7 +155,7 @@
             </TabItem>
 
             <!-- Cache Tab -->
-            <TabItem Header="Cache">
+            <TabItem Header="{DynamicResource LOC_SteamDeckProtonDb_Tab_Cache}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12,12,12,12">
                         <!-- Cache Settings -->
@@ -165,15 +169,15 @@
                         </StackPanel>
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CacheTtlDesc}" FontSize="11" Foreground="Gray" Margin="0,0,0,16"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,0">
-                            <Button x:Name="OpenCacheDirectoryButton" Content="Open Cache Directory" Margin="0,0,10,0" Padding="10,5"/>
-                            <Button x:Name="ClearCacheButton" Content="Clear Cache" Margin="0,0,0,0" Padding="10,5"/>
+                            <Button x:Name="OpenCacheDirectoryButton" Content="{DynamicResource LOC_SteamDeckProtonDb_OpenCacheDirectory}" Margin="0,0,10,0" Padding="10,5"/>
+                            <Button x:Name="ClearCacheButton" Content="{DynamicResource LOC_SteamDeckProtonDb_ClearCache}" Margin="0,0,0,0" Padding="10,5"/>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
             <!-- Advanced Tab -->
-            <TabItem Header="Advanced">
+            <TabItem Header="{DynamicResource LOC_SteamDeckProtonDb_Tab_Advanced}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12,12,12,12">
                         <!-- Rate Limiting Settings -->

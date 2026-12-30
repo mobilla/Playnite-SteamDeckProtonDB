@@ -1,0 +1,16 @@
+# Changelog
+
+Playnite shows these entries to users when it offers an update, so write them for players, not developers.
+
+Before tagging a release, rename `Unreleased` to the version number (for example `## 1.1.0`). The release fails if there is no section for the tagged version.
+
+## 1.1.0
+
+- Features can now be selected as a field when downloading metadata.
+- Added a `Native` ProtonDB rating, with its own customizable name.
+- Fixed Open Cache Directory and Clear Cache buttons in settings.
+- Temporary Steam or ProtonDB errors, including rate limiting, are no longer cached as "Unknown".
+- Cancelling a metadata download now stops requests in progress.
+- Request rate limits from settings are now applied, and server retry delays are respected.
+- Existing tags and features are matched regardless of capitalization, avoiding duplicates.
+- The ProtonDB API URL is now validated in settings.

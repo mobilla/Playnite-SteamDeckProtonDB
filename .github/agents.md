@@ -6,7 +6,7 @@ Playnite extension that integrates Steam Deck compatibility and ProtonDB ratings
 ## Key Architecture
 - **Main Plugin**: `SteamDeckProtonDb.cs` - Plugin entry point, implements MetadataPlugin
 - **API Client**: `ProtonDbClient.cs` - Handles ProtonDB API calls with rate limiting
-- **Rate Limiting**: `RateLimiterService.cs` - Polly-based rate limiter (20 req/min, 100 req/hour)
+- **Rate Limiting**: `RateLimiterService.cs` applies configurable request spacing and Polly retry policies. Defaults are 1000 ms for ProtonDB and 600 ms for Steam.
 - **Caching**: `CacheManager.cs` - In-memory and disk caching with 7-day TTL
 - **Settings**: `SteamDeckProtonDbSettings.cs` + XAML view with runtime loading pattern
 - **Provider**: `SteamDeckProtonDbProvider.cs` - Metadata fetching logic
