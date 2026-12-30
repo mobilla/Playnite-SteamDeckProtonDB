@@ -1,5 +1,18 @@
 AddonId: SteamDeckProtonDb_78f86cf5-abfd-47e9-b753-6b81c29132ed
 Packages:
+  - Version: 1.1.0
+    RequiredApiVersion: 6.2.0
+    ReleaseDate: 2026-12-30
+    PackageUrl: https://github.com/mobilla/Playnite-SteamDeckProtonDB/releases/download/v1.1.0/SteamDeckProtonDb_78f86cf5-abfd-47e9-b753-6b81c29132ed_1_1_0.pext
+    Changelog:
+      - 'Features can now be selected as a field when downloading metadata.'
+      - 'Added a `Native` ProtonDB rating, with its own customizable name.'
+      - 'Fixed Open Cache Directory and Clear Cache buttons in settings.'
+      - 'Temporary Steam or ProtonDB errors, including rate limiting, are no longer cached as "Unknown".'
+      - 'Cancelling a metadata download now stops requests in progress.'
+      - 'Request rate limits from settings are now applied, and server retry delays are respected.'
+      - 'Existing tags and features are matched regardless of capitalization, avoiding duplicates.'
+      - 'The ProtonDB API URL is now validated in settings.'
   - Version: 1.0.0
     RequiredApiVersion: 6.2.0
     ReleaseDate: 2026-01-04
