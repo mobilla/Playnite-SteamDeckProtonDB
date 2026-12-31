@@ -83,13 +83,9 @@ namespace SteamDeckProtonDb
             }
         }
 
+        internal const string ApiUrlNotificationId = "SteamDeckProtonDb_InvalidApiUrl";
         private static readonly ILogger logger = LogManager.GetLogger();
-        private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(() =>
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            client.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
-            return client;
-        });
+        private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
         private static readonly DataContractJsonSerializer steamStoreSearchSerializer =
             new DataContractJsonSerializer(typeof(SteamStoreSearchResponse));
 
@@ -120,6 +116,7 @@ namespace SteamDeckProtonDb
         {
             settings = new SteamDeckProtonDbSettings(this);
             settings.SettingsSaved += InvalidateSharedServices;
+            settings.SettingsSaved += UpdateApiUrlNotification;
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -130,6 +127,7 @@ namespace SteamDeckProtonDb
         {
             settings = customSettings ?? new SteamDeckProtonDbSettings();
             settings.SettingsSaved += InvalidateSharedServices;
+            settings.SettingsSaved += UpdateApiUrlNotification;
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -329,7 +327,7 @@ namespace SteamDeckProtonDb
                 .Any(f => MetadataUpdaterHelpers.IsPluginFeature(f, settings));
         }
 
-        private bool HasProtonDbLink(Game game)
+        internal static bool HasProtonDbLink(Game game)
         {
             var links = game?.Links;
             if (links == null)
@@ -337,7 +335,9 @@ namespace SteamDeckProtonDb
                 return false;
             }
 
-            return links.Any(l => l != null && string.Equals(l.Name, "ProtonDB", StringComparison.OrdinalIgnoreCase));
+            // A game with an unsafe link still needs an update, which replaces that link
+            var protonDbLinks = links.Where(MetadataUpdaterHelpers.IsProtonDbLink).ToList();
+            return protonDbLinks.Count > 0 && protonDbLinks.All(l => ProtonDbUrls.IsSafeLink(l.Url));
         }
 
         /// <summary>
@@ -549,18 +549,7 @@ namespace SteamDeckProtonDb
                 var url = $"https://store.steampowered.com/api/storesearch/?term={searchTerm}&l=en&cc=US";
 
                 using (var response = await limiter.ExecuteSteamStoreAsync(
-                    async token =>
-                    {
-                        using (var request = new HttpRequestMessage(HttpMethod.Get, url))
-                        {
-                            if (client.DefaultRequestHeaders.UserAgent.Count == 0)
-                            {
-                                request.Headers.TryAddWithoutValidation("User-Agent", Constants.UserAgent);
-                            }
-
-                            return await client.SendAsync(request, token).ConfigureAwait(false);
-                        }
-                    },
+                    async token => await SafeHttp.GetAsync(client, new Uri(url), token).ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 {
                     if (response == null || !response.IsSuccessStatusCode || response.Content == null)
@@ -577,6 +566,10 @@ namespace SteamDeckProtonDb
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (UnsafeResponseException ex)
+            {
+                logger.Warn($"Steam search response for {game.Name} was not used: {ex.Message}");
             }
             catch (Exception ex)
             {
@@ -736,7 +729,7 @@ namespace SteamDeckProtonDb
                                 var sourceLabel = fetchResult.IsFullyCached ? "cached" : "from API";
                                 logger.Debug($"Fetched metadata for '{game.Name}' (App ID: {appId}, {sourceLabel})");
 
-                                var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                                var mapping = processor.Map(appId, fetchResult);
 
                                 progress.Text = $"[{processed + 1}/{targetGames.Count}] Updating {game.Name}... ({sourceLabel})";
                                 if (updater.Apply(game, mapping))
@@ -790,6 +783,37 @@ namespace SteamDeckProtonDb
             }
 
             return dialogs.ShowMessage(message, caption, button);
+        }
+
+        public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
+        {
+            UpdateApiUrlNotification();
+        }
+
+        private void UpdateApiUrlNotification()
+        {
+            UpdateApiUrlNotification(PlayniteApi?.Notifications, settings, () => OpenSettingsView());
+        }
+
+        /// <summary>
+        /// Tells the user when a saved API URL is not usable, since they would otherwise only see missing ratings.
+        /// </summary>
+        internal static void UpdateApiUrlNotification(INotificationsAPI notifications, SteamDeckProtonDbSettings settings, Action openSettings)
+        {
+            if (notifications == null || settings == null)
+            {
+                return;
+            }
+
+            notifications.Remove(ApiUrlNotificationId);
+            if (settings.EnableProtonDbSync && !ProtonDbUrls.IsValidApiUrlFormat(settings.ProtonDbApiUrl))
+            {
+                notifications.Add(new NotificationMessage(
+                    ApiUrlNotificationId,
+                    "Steam Deck & ProtonDB: ProtonDB ratings are paused. " + SteamDeckProtonDbSettings.InvalidApiUrlMessage + " Click to open settings; the URL is on the Advanced tab. After fixing it, update any games you added while ratings were paused.",
+                    NotificationType.Error,
+                    openSettings));
+            }
         }
 
         public override void OnLibraryUpdated(OnLibraryUpdatedEventArgs args)
@@ -893,7 +917,7 @@ namespace SteamDeckProtonDb
 
                                     logger.Debug($"Auto-fetch: Fetching metadata for {game.Name} (App ID: {appId})");
                                     var fetchResult = fetcher.GetBothAsync(appId).GetAwaiter().GetResult();
-                                    var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                                    var mapping = processor.Map(appId, fetchResult);
                                     if (updater.Apply(game, mapping))
                                     {
                                         PlayniteApi.Database.Games.Update(game);

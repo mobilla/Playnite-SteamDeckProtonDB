@@ -8,6 +8,8 @@ namespace SteamDeckProtonDb
 {
     public class SteamDeckProtonDbSettings : ObservableObject, ISettings
     {
+        internal const string InvalidApiUrlMessage = "The ProtonDB API URL must start with https:// (http:// is allowed only for localhost) and contain {0} for the Steam App ID. The default is " + ProtonDbUrls.DefaultApiUrlFormat;
+
         private readonly SteamDeckProtonDb plugin;
 
         private bool enableSteamDeckSync = true;
@@ -16,7 +18,7 @@ namespace SteamDeckProtonDb
         private bool enableTags = true;
         private bool enableFeatures = false;
         private int cacheTtlMinutes = 1440; // 24 hours default
-        private string protonDbApiUrl = "https://www.protondb.com/api/v1/reports/summaries/{0}.json";
+        private string protonDbApiUrl = ProtonDbUrls.DefaultApiUrlFormat;
         private bool useFileCache = true;
         private int protonDbRateLimitMs = 1000; // Default: ~60 req/min
         private int steamStoreRateLimitMs = 600; // Default: ~100 req/min
@@ -195,34 +197,12 @@ namespace SteamDeckProtonDb
             if (ProtonDbRateLimitMs < 100) errors.Add("ProtonDB rate limit must be at least 100ms.");
             if (SteamStoreRateLimitMs < 100) errors.Add("Steam Store rate limit must be at least 100ms.");
             if (DebugProgressDelayMs < 0) errors.Add("Debug progress delay must be non-negative.");
-            if (!IsValidProtonDbApiUrl(ProtonDbApiUrl))
+            // The URL is unused while ProtonDB is off, so it must not block saving other settings
+            if (EnableProtonDbSync && !ProtonDbUrls.IsValidApiUrlFormat(ProtonDbApiUrl))
             {
-                errors.Add("ProtonDB API URL must be a valid HTTP/HTTPS URL containing a {0} placeholder.");
+                errors.Add(InvalidApiUrlMessage);
             }
             return errors.Count == 0;
-        }
-
-        private static bool IsValidProtonDbApiUrl(string url)
-        {
-            if (string.IsNullOrWhiteSpace(url) || !url.Contains("{0}"))
-            {
-                return false;
-            }
-
-            try
-            {
-                var formatted = string.Format(url, 123);
-                if (!Uri.TryCreate(formatted, UriKind.Absolute, out var uri))
-                {
-                    return false;
-                }
-
-                return uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
-            }
-            catch (FormatException)
-            {
-                return false;
-            }
         }
     }
 }

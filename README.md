@@ -77,7 +77,7 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
 - **Advanced**:
   - **ProtonDB Rate Limit (ms)** (default: `1000` ms) and **Steam Store Rate Limit (ms)** (default: `600` ms). Both have a minimum of `100` ms.
   - **Progress Delay (ms)**: Optional per-game delay for debugging progress notifications (default: `0`)
-  - **ProtonDB API URL**: Configurable endpoint template using `{0}` for the Steam App ID
+  - **ProtonDB API URL**: Configurable endpoint template using `{0}` for the Steam App ID. It must use `https://`; `http://` is allowed only for `localhost` and loopback addresses such as `127.0.0.1`. If a saved URL uses `http://` for any other address, the plugin sends nothing to it and shows a notification until you change it. Games added in the meantime need a manual update afterwards.
 
 ## Troubleshooting
 

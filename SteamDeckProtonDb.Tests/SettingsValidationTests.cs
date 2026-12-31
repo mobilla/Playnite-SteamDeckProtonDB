@@ -21,8 +21,11 @@ namespace SteamDeckProtonDb.Tests
 
         [TestCase("https://www.protondb.com/api/v1/reports/summaries/{0}.json")]
         [TestCase("https://example.com/api/games/{0}")]
+        [TestCase("https://localhost:8443/protondb/{0}.json")]
         [TestCase("http://localhost:8080/protondb/{0}.json")]
-        public void VerifySettings_ValidCustomHttpOrHttpsUrl_IsValid(string url)
+        [TestCase("http://127.0.0.1:8080/{0}.json")]
+        [TestCase("http://[::1]:8080/{0}.json")]
+        public void VerifySettings_ValidCustomUrl_IsValid(string url)
         {
             var settings = new SteamDeckProtonDbSettings
             {
@@ -65,11 +68,15 @@ namespace SteamDeckProtonDb.Tests
             Assert.IsTrue(errors.Any(e => e.IndexOf("{0}", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
+        [TestCase("http://example.com/api/{0}.json")]
+        [TestCase("http://localhost.example.com/{0}.json")]
+        [TestCase("http://localhost@example.com/{0}.json")]
+        [TestCase("http://192.168.1.5/{0}.json")]
         [TestCase("ftp://example.com/api/{0}.json")]
         [TestCase("file:///C:/temp/{0}.json")]
         [TestCase("javascript://example.com/{0}")]
         [TestCase("relative/path/{0}.json")]
-        public void VerifySettings_NonHttpOrRelativeApiUrl_ReturnsError(string url)
+        public void VerifySettings_NonHttpsOrRelativeApiUrl_ReturnsError(string url)
         {
             var settings = new SteamDeckProtonDbSettings
             {
@@ -80,6 +87,22 @@ namespace SteamDeckProtonDb.Tests
 
             Assert.IsFalse(result);
             Assert.IsTrue(errors.Any(e => e.IndexOf("ProtonDB API URL", StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        [Test]
+        public void VerifySettings_InvalidApiUrlWhileProtonDbIsOff_DoesNotBlockSaving()
+        {
+            var settings = new SteamDeckProtonDbSettings
+            {
+                EnableProtonDbSync = false,
+                ProtonDbApiUrl = "http://example.com/{0}.json"
+            };
+
+            Assert.IsTrue(settings.VerifySettings(out var errors));
+            Assert.IsEmpty(errors);
+
+            settings.EnableProtonDbSync = true;
+            Assert.IsFalse(settings.VerifySettings(out _));
         }
 
         [TestCase("https://example.com/{0}/{1}")]

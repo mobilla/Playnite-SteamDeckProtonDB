@@ -23,16 +23,12 @@ namespace SteamDeckProtonDb
         private readonly IRateLimiterService rateLimiterService;
         private static readonly ILogger logger = LogManager.GetLogger();
         private static readonly DataContractJsonSerializer summarySerializer = new DataContractJsonSerializer(typeof(Dictionary<string, object>));
-        private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(() =>
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            client.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
-            return client;
-        });
+        private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
 
         internal bool OwnsHttpClient => ownsHttpClient;
         internal HttpClient HttpClient => http;
 
+        // A handler or client passed in must not follow redirects itself. See SafeHttp.CreateClient.
         public ProtonDbClient(HttpMessageHandler handler = null, string apiUrlFormat = null, IRateLimiterService rateLimiterService = null)
         {
             if (handler != null)
@@ -47,8 +43,7 @@ namespace SteamDeckProtonDb
                 ownsHttpClient = false;
             }
 
-            apiUrlFormat = apiUrlFormat ?? "https://www.protondb.com/api/v1/reports/summaries/{0}.json";
-            this.apiUrlFormat = apiUrlFormat;
+            this.apiUrlFormat = apiUrlFormat ?? ProtonDbUrls.DefaultApiUrlFormat;
             this.rateLimiterService = rateLimiterService ?? new RateLimiterService();
         }
 
@@ -56,7 +51,7 @@ namespace SteamDeckProtonDb
         {
             http = client ?? throw new ArgumentNullException(nameof(client));
             ownsHttpClient = false;
-            this.apiUrlFormat = apiUrlFormat ?? "https://www.protondb.com/api/v1/reports/summaries/{0}.json";
+            this.apiUrlFormat = apiUrlFormat ?? ProtonDbUrls.DefaultApiUrlFormat;
             this.rateLimiterService = rateLimiterService ?? new RateLimiterService();
         }
 
@@ -65,14 +60,20 @@ namespace SteamDeckProtonDb
             if (appId <= 0) throw new ArgumentOutOfRangeException(nameof(appId));
 
             // ProtonDB JSON summary endpoint (community endpoints vary).
-            var jsonUrl = string.Format(apiUrlFormat ?? "https://www.protondb.com/api/v1/reports/summaries/{0}.json", appId);
-            var fallbackUrl = $"https://www.protondb.com/app/{appId}";
+            var fallbackUrl = ProtonDbUrls.GetAppPage(appId);
+            // Checked here too: URLs saved by older versions never went through settings validation.
+            if (!ProtonDbUrls.TryBuildApiUri(apiUrlFormat, appId, out var jsonUrl))
+            {
+                logger.Warn("ProtonDB request not sent: the ProtonDB API URL in settings must use https:// (or http:// on localhost) and contain {0}.");
+                return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = true };
+            }
+
             logger.Debug($"ProtonDB API call for appId {appId}: {jsonUrl}");
             try
             {
                 // Execute through rate limiter pipeline (handles retries, rate limiting, circuit breaker, timeout)
                 using (var response = await rateLimiterService.ExecuteProtonDbAsync(
-                    async token => await http.GetAsync(jsonUrl, token).ConfigureAwait(false),
+                    async token => await SafeHttp.GetAsync(http, jsonUrl, token).ConfigureAwait(false),
                     ct
                 ).ConfigureAwait(false))
                 {
@@ -85,7 +86,7 @@ namespace SteamDeckProtonDb
                         try
                         {
                             var parsed = ParseJsonSummary(body);
-                            parsed.Url = parsed.Url ?? fallbackUrl;
+                            parsed.Url = ProtonDbUrls.GetSafeLink(parsed.Url, appId);
                             logger.Debug($"ProtonDB parsed tier for appId {appId}: {parsed.Tier}");
                             return parsed;
                         }
@@ -96,15 +97,13 @@ namespace SteamDeckProtonDb
                         }
                     }
 
-                    var statusCode = (int)response.StatusCode;
-                    // On 4xx (client error, excluding 429 rate limiting), return immediately as confirmed no data
-                    if (statusCode >= 400 && statusCode < 500 && statusCode != 429)
+                    if (SafeHttp.IsNotFound(response))
                     {
-                        logger.Debug($"ProtonDB API returned client error {response.StatusCode} for appId {appId}");
+                        logger.Debug($"ProtonDB has no data for appId {appId} ({response.StatusCode})");
                         return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = false };
                     }
 
-                    logger.Debug($"ProtonDB API returned transient error {response.StatusCode} for appId {appId}");
+                    logger.Debug($"ProtonDB API returned error {response.StatusCode} for appId {appId}");
                     return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = true };
                 }
             }
@@ -121,6 +120,11 @@ namespace SteamDeckProtonDb
             catch (Polly.Timeout.TimeoutRejectedException)
             {
                 logger.Debug($"ProtonDB API request timeout for appId {appId}");
+                return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = true };
+            }
+            catch (UnsafeResponseException ex)
+            {
+                logger.Warn($"ProtonDB response for appId {appId} was not used: {ex.Message}");
                 return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = true };
             }
             catch (Exception ex)
@@ -163,13 +167,14 @@ namespace SteamDeckProtonDb
                                 var tierStr2 = tierMatch.Success ? tierMatch.Groups["tier"].Value : null;
                                 var url2 = urlMatch.Success ? urlMatch.Groups["url"].Value : null;
                                 var tier2 = ParseTier(tierStr2);
-                                return new ProtonDbResult { Tier = tier2, Url = url2, IsTransientFailure = false };
+                                return new ProtonDbResult { Tier = tier2, Url = url2, IsTransientFailure = string.IsNullOrWhiteSpace(tierStr2) };
                             }
                         }
                         catch { }
                     }
 
-                    return new ProtonDbResult { Tier = tier, Url = url, IsTransientFailure = false };
+                    // Without any rating field this is not a ProtonDB summary, for example an error message
+                    return new ProtonDbResult { Tier = tier, Url = url, IsTransientFailure = string.IsNullOrWhiteSpace(tierStr) };
                 }
             }
             catch (Exception ex)

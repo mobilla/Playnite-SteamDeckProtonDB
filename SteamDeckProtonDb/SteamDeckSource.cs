@@ -27,12 +27,7 @@ namespace SteamDeckProtonDb
     // for common Deck-related tokens in the JSON payload and returns a conservative result.
     public class LocalSteamDeckSource : ISteamDeckSourceWithStatus
     {
-        private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(() =>
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            client.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
-            return client;
-        });
+        private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
         private static readonly Regex resolvedCategoryRegex = new Regex("\"resolved_category\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
         private static readonly Regex successOneRegex = new Regex("\"success\"\\s*:\\s*1", RegexOptions.Compiled);
         private readonly HttpClient http;
@@ -64,20 +59,19 @@ namespace SteamDeckProtonDb
             try
             {
                 using (var resp = await rateLimiterService.ExecuteSteamStoreAsync(
-                    async token => await http.GetAsync(url, token).ConfigureAwait(false),
+                    async token => await SafeHttp.GetAsync(http, new Uri(url), token).ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 {
                     logger.Debug($"Steam Deck API response for appId {appId}: {resp.StatusCode}");
                     if (!resp.IsSuccessStatusCode)
                     {
-                        var statusCode = (int)resp.StatusCode;
-                        if (statusCode >= 400 && statusCode < 500 && statusCode != 429)
+                        if (SafeHttp.IsNotFound(resp))
                         {
-                            logger.Debug($"Steam API returned client error {resp.StatusCode} for appId {appId}");
+                            logger.Debug($"Steam has no data for appId {appId} ({resp.StatusCode})");
                             return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = false };
                         }
 
-                        logger.Debug($"Steam API returned transient error {resp.StatusCode} for appId {appId}");
+                        logger.Debug($"Steam API returned error {resp.StatusCode} for appId {appId}");
                         return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = true };
                     }
 
@@ -104,6 +98,11 @@ namespace SteamDeckProtonDb
             catch (Polly.Timeout.TimeoutRejectedException)
             {
                 logger.Debug($"Steam API request timeout for appId {appId}");
+                return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = true };
+            }
+            catch (UnsafeResponseException ex)
+            {
+                logger.Warn($"Steam Deck response for appId {appId} was not used: {ex.Message}");
                 return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = true };
             }
             catch (Exception ex)

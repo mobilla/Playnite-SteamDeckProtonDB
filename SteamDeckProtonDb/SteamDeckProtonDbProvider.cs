@@ -220,7 +220,7 @@ namespace SteamDeckProtonDb
             try
             {
                 var fetchResult = FetchData(appId, ct);
-                var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                var mapping = processor.Map(appId, fetchResult);
                 var links = new List<Link>();
 
                 if (!string.IsNullOrEmpty(mapping.ProtonDbUrl))
@@ -271,7 +271,7 @@ namespace SteamDeckProtonDb
             {
                 var fetchResult = FetchData(appId, ct);
                 logger.Debug($"Fetched data - Deck: {fetchResult.Deck}, Proton: {fetchResult.Proton?.Tier}");
-                var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                var mapping = processor.Map(appId, fetchResult);
                 logger.Debug($"Mapped tags: {string.Join(", ", mapping.Tags)}");
                 
                 return mapping.Tags.Select(t => new MetadataNameProperty(t)).ToList();
@@ -308,7 +308,7 @@ namespace SteamDeckProtonDb
             {
                 var fetchResult = FetchData(appId, ct);
                 logger.Debug($"Fetched data - Deck: {fetchResult.Deck}, Proton: {fetchResult.Proton?.Tier}");
-                var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                var mapping = processor.Map(appId, fetchResult);
                 logger.Debug($"Mapped features: {string.Join(", ", mapping.Features)}");
                 
                 return mapping.Features.Select(f => new MetadataNameProperty(f)).ToList();
@@ -341,6 +341,7 @@ namespace SteamDeckProtonDb
         {
             public T Value;
             public bool FromCache;
+            public bool Failed;
         }
 
         public MetadataFetcher(IProtonDbClient protonClient, ISteamDeckSource deckSource, ICacheManager cacheManager = null, int cacheTtlMinutes = 1440, bool enableProtonDbSync = true, bool enableSteamDeckSync = true)
@@ -353,6 +354,10 @@ namespace SteamDeckProtonDb
             this.enableSteamDeckSync = enableSteamDeckSync;
         }
 
+        // v2: up to version 1.1.0, "proton_1" and "deck_1" could hold errors such as 403 as "no data"
+        private static string GetProtonCacheKey(int appId) => $"proton_v2_{appId}";
+        private static string GetDeckCacheKey(int appId) => $"deck_v2_{appId}";
+
         private async Task<CachedFetch<ProtonDbResult>> GetProtonDbSummaryInternalAsync(int appId, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -362,7 +367,7 @@ namespace SteamDeckProtonDb
                 return new CachedFetch<ProtonDbResult> { Value = null, FromCache = true };
             }
 
-            var cacheKey = $"proton_{appId}";
+            var cacheKey = GetProtonCacheKey(appId);
             if (cacheManager.TryGetCached<ProtonDbResult>(cacheKey, cacheTtlMinutes, out var cached))
             {
                 return new CachedFetch<ProtonDbResult> { Value = cached, FromCache = true };
@@ -375,7 +380,7 @@ namespace SteamDeckProtonDb
                 {
                     try { cacheManager.SetCached(cacheKey, result); } catch (Exception ex) { logger.Debug("Cache set failed: " + ex.Message); }
                 }
-                return new CachedFetch<ProtonDbResult> { Value = result, FromCache = false };
+                return new CachedFetch<ProtonDbResult> { Value = result, FromCache = false, Failed = result == null || result.IsTransientFailure };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -384,7 +389,7 @@ namespace SteamDeckProtonDb
             catch (Exception ex)
             {
                 logger.Debug("GetProtonDbSummaryAsync failed: " + ex.Message);
-                return new CachedFetch<ProtonDbResult> { Value = null, FromCache = false };
+                return new CachedFetch<ProtonDbResult> { Value = null, FromCache = false, Failed = true };
             }
         }
 
@@ -397,7 +402,7 @@ namespace SteamDeckProtonDb
                 return new CachedFetch<SteamDeckCompatibility> { Value = SteamDeckCompatibility.Unknown, FromCache = true };
             }
 
-            var cacheKey = $"deck_{appId}";
+            var cacheKey = GetDeckCacheKey(appId);
             if (cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out var cached))
             {
                 return new CachedFetch<SteamDeckCompatibility> { Value = cached, FromCache = true };
@@ -424,7 +429,7 @@ namespace SteamDeckProtonDb
                     try { cacheManager.SetCached(cacheKey, compatibility); } catch (Exception ex) { logger.Debug("Cache set failed: " + ex.Message); }
                 }
 
-                return new CachedFetch<SteamDeckCompatibility> { Value = compatibility, FromCache = false };
+                return new CachedFetch<SteamDeckCompatibility> { Value = compatibility, FromCache = false, Failed = isTransientFailure };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -433,7 +438,7 @@ namespace SteamDeckProtonDb
             catch (Exception ex)
             {
                 logger.Debug("GetSteamDeckCompatibilityAsync failed: " + ex.Message);
-                return new CachedFetch<SteamDeckCompatibility> { Value = SteamDeckCompatibility.Unknown, FromCache = false };
+                return new CachedFetch<SteamDeckCompatibility> { Value = SteamDeckCompatibility.Unknown, FromCache = false, Failed = true };
             }
         }
 
@@ -456,7 +461,7 @@ namespace SteamDeckProtonDb
             {
                 return false;
             }
-            var cacheKey = $"proton_{appId}";
+            var cacheKey = GetProtonCacheKey(appId);
             return cacheManager.TryGetCached<ProtonDbResult>(cacheKey, cacheTtlMinutes, out cached);
         }
 
@@ -468,7 +473,7 @@ namespace SteamDeckProtonDb
                 return false;
             }
 
-            var cacheKey = $"deck_{appId}";
+            var cacheKey = GetDeckCacheKey(appId);
             return cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out cached);
         }
 
@@ -487,7 +492,9 @@ namespace SteamDeckProtonDb
                 Deck = deckFetched.Value,
                 Proton = protonFetched.Value,
                 ProtonFromCache = protonFetched.FromCache,
-                DeckFromCache = deckFetched.FromCache
+                DeckFromCache = deckFetched.FromCache,
+                ProtonFailed = protonFetched.Failed,
+                DeckFailed = deckFetched.Failed
             };
         }
     }
@@ -498,6 +505,8 @@ namespace SteamDeckProtonDb
         public ProtonDbResult Proton { get; set; }
         public bool ProtonFromCache { get; set; }
         public bool DeckFromCache { get; set; }
+        internal bool ProtonFailed { get; set; }
+        internal bool DeckFailed { get; set; }
         public bool IsFullyCached => ProtonFromCache && DeckFromCache;
     }
 
@@ -510,9 +519,21 @@ namespace SteamDeckProtonDb
             this.settings = settings ?? new SteamDeckProtonDbSettings();
         }
 
+        internal MappingResult Map(int appId, FetchResult fetched)
+        {
+            var result = Map(appId, fetched.Deck, fetched.Proton);
+            result.ProtonDbUnavailable = fetched.ProtonFailed;
+            result.SteamDeckUnavailable = fetched.DeckFailed;
+            return result;
+        }
+
         public MappingResult Map(int appId, SteamDeckCompatibility deck, ProtonDbResult proton)
         {
-            var result = new MappingResult();
+            var result = new MappingResult
+            {
+                ProtonDbPage = ProtonDbUrls.GetAppPage(appId),
+                ProtonDbUnavailable = proton?.IsTransientFailure == true
+            };
 
             // Map Steam Deck compatibility to tags/features (categories removed)
             switch (deck)
@@ -560,7 +581,8 @@ namespace SteamDeckProtonDb
                 var tierFeature = $"{settings.ProtonDbFeaturePrefix}{tierName}";
                 if (!result.Features.Contains(tierFeature))
                     result.Features.Add(tierFeature);
-                result.ProtonDbUrl = proton?.Url;
+                // Checked here too, because entries cached by older versions can hold any link
+                result.ProtonDbUrl = ProtonDbUrls.GetSafeLink(proton?.Url, appId);
             }
 
             return result;
@@ -772,7 +794,7 @@ namespace SteamDeckProtonDb
                 EnsureTagLookups();
 
                 // Remove only plugin-owned tags (steamdeck:/protondb:) that are no longer desired; keep user tags intact
-                if (MetadataUpdaterHelpers.RemovePluginTags(game, tagsById, desiredTags, settings))
+                if (MetadataUpdaterHelpers.RemovePluginTags(game, tagsById, desiredTags, settings, keepProtonDb: result.ProtonDbUnavailable, keepSteamDeck: result.SteamDeckUnavailable))
                 {
                     changed = true;
                 }
@@ -824,7 +846,7 @@ namespace SteamDeckProtonDb
                 EnsureFeatureLookups();
 
                 // Remove only plugin-owned features (Steamdeck*/Protondb*) that are no longer desired; keep user features intact
-                if (MetadataUpdaterHelpers.RemovePluginFeatures(game, featuresById, desiredFeatures, settings))
+                if (MetadataUpdaterHelpers.RemovePluginFeatures(game, featuresById, desiredFeatures, settings, keepProtonDb: result.ProtonDbUnavailable, keepSteamDeck: result.SteamDeckUnavailable))
                 {
                     changed = true;
                 }
@@ -869,6 +891,11 @@ namespace SteamDeckProtonDb
             else if (desiredFeatures.Count > 0)
             {
                 logger.Debug($"Skipping {desiredFeatures.Count} features - not enabled in settings");
+            }
+
+            if (settings?.EnableProtonDbLink == true && MetadataUpdaterHelpers.ReplaceUnsafeProtonDbLinks(game, result))
+            {
+                changed = true;
             }
 
             // Add link to ProtonDB if available.
@@ -922,7 +949,7 @@ namespace SteamDeckProtonDb
             return RemovePluginTags(game, tagLookup, desiredTags, settings);
         }
 
-        internal static bool RemovePluginTags(Game game, IDictionary<Guid, Tag> tagLookup, IEnumerable<string> desiredTags, SteamDeckProtonDbSettings settings)
+        internal static bool RemovePluginTags(Game game, IDictionary<Guid, Tag> tagLookup, IEnumerable<string> desiredTags, SteamDeckProtonDbSettings settings, bool keepProtonDb = false, bool keepSteamDeck = false)
         {
             if (game?.TagIds == null || !game.TagIds.Any() || tagLookup == null || tagLookup.Count == 0)
             {
@@ -935,6 +962,12 @@ namespace SteamDeckProtonDb
             foreach (var tagId in game.TagIds)
             {
                 if (!tagLookup.TryGetValue(tagId, out var tag) || string.IsNullOrEmpty(tag.Name))
+                {
+                    continue;
+                }
+
+                if ((keepProtonDb && HasPrefix(tag.Name, settings?.ProtonDbTagPrefix ?? "protondb:"))
+                    || (keepSteamDeck && HasPrefix(tag.Name, settings?.SteamDeckTagPrefix ?? "steamdeck:")))
                 {
                     continue;
                 }
@@ -953,6 +986,42 @@ namespace SteamDeckProtonDb
             }
 
             return false;
+        }
+
+        internal static bool IsProtonDbLink(Link link)
+        {
+            return string.Equals(link?.Name, "ProtonDB", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Older versions saved whatever link the API returned. Works without a rating too,
+        /// because the unsafe link stays clickable either way.
+        /// </summary>
+        internal static bool ReplaceUnsafeProtonDbLinks(Game game, MappingResult result)
+        {
+            var unsafeLinks = game.Links?.Where(l => IsProtonDbLink(l) && !ProtonDbUrls.IsSafeLink(l.Url)).ToList();
+            var url = result.ProtonDbUrl ?? result.ProtonDbPage;
+            if (unsafeLinks == null || unsafeLinks.Count == 0 || string.IsNullOrEmpty(url))
+            {
+                return false;
+            }
+
+            foreach (var link in unsafeLinks)
+            {
+                game.Links.Remove(link);
+            }
+
+            if (!game.Links.Any(l => string.Equals(l?.Url, url, StringComparison.OrdinalIgnoreCase)))
+            {
+                game.Links.Add(new Link("ProtonDB", url));
+            }
+
+            return true;
+        }
+
+        private static bool HasPrefix(string name, string prefix)
+        {
+            return !string.IsNullOrWhiteSpace(prefix) && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static bool IsPluginTag(Tag tag, SteamDeckProtonDbSettings settings)
@@ -997,7 +1066,7 @@ namespace SteamDeckProtonDb
             return RemovePluginFeatures(game, featureLookup, desiredFeatures, settings);
         }
 
-        internal static bool RemovePluginFeatures(Game game, IDictionary<Guid, GameFeature> featureLookup, IEnumerable<string> desiredFeatures, SteamDeckProtonDbSettings settings)
+        internal static bool RemovePluginFeatures(Game game, IDictionary<Guid, GameFeature> featureLookup, IEnumerable<string> desiredFeatures, SteamDeckProtonDbSettings settings, bool keepProtonDb = false, bool keepSteamDeck = false)
         {
             if (game?.FeatureIds == null || !game.FeatureIds.Any() || featureLookup == null || featureLookup.Count == 0)
             {
@@ -1010,6 +1079,12 @@ namespace SteamDeckProtonDb
             foreach (var featureId in game.FeatureIds)
             {
                 if (!featureLookup.TryGetValue(featureId, out var feature) || string.IsNullOrEmpty(feature.Name))
+                {
+                    continue;
+                }
+
+                // Steam Deck first: its features have exact names, which may start with the ProtonDB prefix
+                if (IsSteamDeckFeature(feature, settings) ? keepSteamDeck : keepProtonDb)
                 {
                     continue;
                 }
@@ -1037,22 +1112,20 @@ namespace SteamDeckProtonDb
                 return false;
             }
 
-            var protonPrefix = settings?.ProtonDbFeaturePrefix ?? "Protondb ";
+            return IsSteamDeckFeature(feature, settings) || HasPrefix(feature.Name, settings?.ProtonDbFeaturePrefix ?? "Protondb ");
+        }
+
+        private static bool IsSteamDeckFeature(GameFeature feature, SteamDeckProtonDbSettings settings)
+        {
             var deckFeatures = new[]
             {
                 settings?.SteamDeckVerifiedFeature ?? "Steamdeck Verified",
                 settings?.SteamDeckPlayableFeature ?? "Steamdeck Playable",
                 settings?.SteamDeckUnsupportedFeature ?? "Steamdeck Unsupported"
             }
-            .Where(df => !string.IsNullOrWhiteSpace(df))
-            .ToList();
+            .Where(df => !string.IsNullOrWhiteSpace(df));
 
-            var protonPrefixActive = !string.IsNullOrWhiteSpace(protonPrefix);
-
-            var isDeckFeature = deckFeatures.Any(df => feature.Name.Equals(df, StringComparison.OrdinalIgnoreCase));
-            var isProtonFeature = protonPrefixActive && feature.Name.StartsWith(protonPrefix, StringComparison.OrdinalIgnoreCase);
-
-            return isDeckFeature || isProtonFeature;
+            return deckFeatures.Any(df => feature.Name.Equals(df, StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -1088,5 +1161,14 @@ namespace SteamDeckProtonDb
         public List<string> Tags { get; set; } = new List<string>();
         public List<string> Features { get; set; } = new List<string>();
         public string ProtonDbUrl { get; set; }
+
+        /// <summary>The ProtonDB lookup failed, so a missing rating does not mean the game has none.</summary>
+        internal bool ProtonDbUnavailable { get; set; }
+
+        /// <summary>The same for Steam Deck compatibility.</summary>
+        internal bool SteamDeckUnavailable { get; set; }
+
+        /// <summary>The game's standard ProtonDB page, set even when it has no rating.</summary>
+        internal string ProtonDbPage { get; set; }
     }
 }

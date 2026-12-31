@@ -44,7 +44,7 @@
     <!-- ProtonDB API Configuration -->
     <sys:String x:Key="LOC_SteamDeckProtonDb_ApiSettings">ProtonDB API Configuration</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_ApiUrl">ProtonDB API URL:</sys:String>
-    <sys:String x:Key="LOC_SteamDeckProtonDb_ApiUrlDesc">The API endpoint for fetching ProtonDB data. Use {0} as placeholder for AppId.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_ApiUrlDesc">The API endpoint for fetching ProtonDB data. It must start with https://, or http:// for localhost only. Use {0} as placeholder for AppId.</sys:String>
 
     <!-- Non-Steam Matching -->
     <sys:String x:Key="LOC_SteamDeckProtonDb_NonSteamMatchingHeader">Non-Steam Matching</sys:String>
