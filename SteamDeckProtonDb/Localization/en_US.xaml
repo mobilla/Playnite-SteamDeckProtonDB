@@ -97,6 +97,15 @@
     <sys:String x:Key="LOC_SteamDeckProtonDb_Error_InvalidApiUrl">Invalid ProtonDB API URL format.</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_Error_InvalidCacheTtl">Cache TTL must be a positive number.</sys:String>
     
+    <!-- Theme badge -->
+    <sys:String x:Key="LOC_SteamDeckProtonDb_BadgeHeader">Steam Deck Badge</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_ShowCardBadge">Show badge on game cards</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_ShowDetailsBadge">Show badge in game details</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_BadgeDesc">Only appears in themes that have a place for the badge. Uses the Steam Deck tags or features, so one of them must be enabled.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_Badge_Verified">Steam Deck: Verified</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_Badge_Playable">Steam Deck: Playable</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_Badge_Unsupported">Steam Deck: Unsupported</sys:String>
+
     <!-- Menu Items -->
     <sys:String x:Key="LOC_SteamDeckProtonDb_MenuItem_Description">Add Steam Deck/ProtonDB tags and link</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_MenuItem_MissingOnly">Add Steam Deck/ProtonDB tags and link (missing only)</sys:String>
