@@ -326,7 +326,7 @@ namespace SteamDeckProtonDb
                 .Any(f => MetadataUpdaterHelpers.IsPluginFeature(f, settings));
         }
 
-        private bool HasProtonDbLink(Game game)
+        internal static bool HasProtonDbLink(Game game)
         {
             var links = game?.Links;
             if (links == null)
@@ -334,7 +334,9 @@ namespace SteamDeckProtonDb
                 return false;
             }
 
-            return links.Any(l => l != null && string.Equals(l.Name, "ProtonDB", StringComparison.OrdinalIgnoreCase));
+            // A game with an unsafe link still needs an update, which replaces that link
+            var protonDbLinks = links.Where(MetadataUpdaterHelpers.IsProtonDbLink).ToList();
+            return protonDbLinks.Count > 0 && protonDbLinks.All(l => ProtonDbUrls.IsSafeLink(l.Url));
         }
 
         /// <summary>
@@ -722,7 +724,7 @@ namespace SteamDeckProtonDb
                                 var sourceLabel = fetchResult.IsFullyCached ? "cached" : "from API";
                                 logger.Debug($"Fetched metadata for '{game.Name}' (App ID: {appId}, {sourceLabel})");
 
-                                var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                                var mapping = processor.Map(appId, fetchResult);
 
                                 progress.Text = $"[{processed + 1}/{targetGames.Count}] Updating {game.Name}... ({sourceLabel})";
                                 if (updater.Apply(game, mapping))
@@ -910,7 +912,7 @@ namespace SteamDeckProtonDb
 
                                     logger.Debug($"Auto-fetch: Fetching metadata for {game.Name} (App ID: {appId})");
                                     var fetchResult = fetcher.GetBothAsync(appId).GetAwaiter().GetResult();
-                                    var mapping = processor.Map(appId, fetchResult.Deck, fetchResult.Proton);
+                                    var mapping = processor.Map(appId, fetchResult);
                                     if (updater.Apply(game, mapping))
                                     {
                                         PlayniteApi.Database.Games.Update(game);

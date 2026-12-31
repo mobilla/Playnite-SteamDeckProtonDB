@@ -65,14 +65,13 @@ namespace SteamDeckProtonDb
                     logger.Debug($"Steam Deck API response for appId {appId}: {resp.StatusCode}");
                     if (!resp.IsSuccessStatusCode)
                     {
-                        var statusCode = (int)resp.StatusCode;
-                        if (statusCode >= 400 && statusCode < 500 && statusCode != 429)
+                        if (SafeHttp.IsNotFound(resp))
                         {
-                            logger.Debug($"Steam API returned client error {resp.StatusCode} for appId {appId}");
+                            logger.Debug($"Steam has no data for appId {appId} ({resp.StatusCode})");
                             return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = false };
                         }
 
-                        logger.Debug($"Steam API returned transient error {resp.StatusCode} for appId {appId}");
+                        logger.Debug($"Steam API returned error {resp.StatusCode} for appId {appId}");
                         return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = true };
                     }
 

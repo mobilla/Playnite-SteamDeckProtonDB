@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -101,6 +102,15 @@ namespace SteamDeckProtonDb
 
                 return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// True if the server says it has no data for this game. Other errors, such as 401 or 403,
+        /// say nothing about the game, so they must not be cached or remove existing metadata.
+        /// </summary>
+        internal static bool IsNotFound(HttpResponseMessage response)
+        {
+            return response.StatusCode == HttpStatusCode.NotFound || response.StatusCode == HttpStatusCode.Gone;
         }
 
         private static bool IsRedirect(int statusCode)

@@ -46,17 +46,22 @@ namespace SteamDeckProtonDb
         /// </summary>
         internal static string GetSafeLink(string url, int appId)
         {
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            return TryGetProtonDbUri(url, out var uri) ? uri.AbsoluteUri : GetAppPage(appId);
+        }
+
+        internal static bool IsSafeLink(string url)
+        {
+            return TryGetProtonDbUri(url, out _);
+        }
+
+        private static bool TryGetProtonDbUri(string url, out Uri uri)
+        {
+            return Uri.TryCreate(url, UriKind.Absolute, out uri)
                 && uri.Scheme == Uri.UriSchemeHttps
                 && uri.IsDefaultPort
                 && string.IsNullOrEmpty(uri.UserInfo)
                 && (uri.Host.Equals("protondb.com", StringComparison.OrdinalIgnoreCase)
-                    || uri.Host.EndsWith(".protondb.com", StringComparison.OrdinalIgnoreCase)))
-            {
-                return uri.AbsoluteUri;
-            }
-
-            return GetAppPage(appId);
+                    || uri.Host.EndsWith(".protondb.com", StringComparison.OrdinalIgnoreCase));
         }
     }
 }

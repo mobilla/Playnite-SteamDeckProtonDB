@@ -7,8 +7,8 @@ Before tagging a release, rename `Unreleased` to the version number (for example
 ## Unreleased
 
 - The ProtonDB API URL in settings must now use `https://`. If yours uses `http://`, ProtonDB ratings are paused and a notification tells you how to fix it. Your existing tags are kept.
-- ProtonDB links are only added if they point to protondb.com.
-- A failed ProtonDB lookup no longer removes a game's existing ProtonDB tags and features.
+- ProtonDB links are only added if they point to protondb.com. Updating a game also replaces a link named "ProtonDB" that points anywhere else.
+- A failed ProtonDB or Steam Deck lookup no longer removes a game's existing tags and features.
 - Very large responses and insecure redirects from Steam or ProtonDB are now rejected.
 
 ## 1.1.0

@@ -300,5 +300,70 @@ namespace SteamDeckProtonDb.Tests
             CollectionAssert.AreEquivalent(
                 lookupFailed ? new[] { "Steamdeck Playable", "Protondb Gold" } : new[] { "Steamdeck Playable" }, db.GetFeatureNames(game));
         }
+
+        // The whole path from the server's answer to the game, for both services
+        [TestCase(HttpStatusCode.NotFound, "", false)]
+        [TestCase(HttpStatusCode.Gone, "", false)]
+        [TestCase(HttpStatusCode.BadRequest, "", true)]
+        [TestCase(HttpStatusCode.Unauthorized, "", true)]
+        [TestCase(HttpStatusCode.Forbidden, "", true)]
+        [TestCase(HttpStatusCode.OK, "{ \"error\": \"no access\" }", true)]
+        public async Task ErrorResponses_KeepExistingMetadataUnlessTheGameIsNotFound(HttpStatusCode status, string body, bool kept)
+        {
+            var db = new InMemoryMetadataDatabaseAdapter();
+            var settings = new SteamDeckProtonDbSettings { EnableTags = true, EnableFeatures = true };
+            var updater = new MetadataUpdater(db, settings);
+            var processor = new MetadataProcessor(settings);
+            var game = new Game("Test");
+            updater.Apply(game, processor.Map(220, SteamDeckCompatibility.Verified, new ProtonDbResult { Tier = ProtonDbTier.Gold }));
+
+            using (var handler = new RecordingHandler(_ => new HttpResponseMessage(status) { Content = new StringContent(body) }))
+            using (var http = new HttpClient(handler))
+            {
+                var limiter = new RateLimiterService(1, 1);
+                var fetcher = new MetadataFetcher(new ProtonDbClient(http, null, limiter), new LocalSteamDeckSource(http, limiter));
+                for (var run = 0; run < 2; run++)
+                {
+                    updater.Apply(game, processor.Map(220, await fetcher.GetBothAsync(220)));
+                }
+
+                Assert.AreEqual(kept ? 4 : 2, handler.Uris.Count, "Only a confirmed answer may be cached");
+            }
+
+            CollectionAssert.AreEquivalent(kept ? new[] { "steamdeck:verified", "protondb:gold" } : new string[0], db.GetTagNames(game));
+            CollectionAssert.AreEquivalent(kept ? new[] { "Steamdeck Verified", "Protondb Gold" } : new string[0], db.GetFeatureNames(game));
+        }
+
+        [TestCase(ProtonDbTier.Gold)]
+        [TestCase(ProtonDbTier.Unknown)]
+        public void SavedUnsafeProtonDbLink_IsReplacedOnUpdate(ProtonDbTier tier)
+        {
+            var settings = new SteamDeckProtonDbSettings { EnableProtonDbLink = true };
+            var game = new Game("Test")
+            {
+                Links = new ObservableCollection<Link> { new Link("Wiki", "http://example.com/wiki"), new Link("ProtonDB", "http://example.com/evil") }
+            };
+            var mapping = new MetadataProcessor(settings).Map(220, SteamDeckCompatibility.Unknown, new ProtonDbResult { Tier = tier });
+            var updater = new MetadataUpdater(new InMemoryMetadataDatabaseAdapter(), settings);
+
+            Assert.IsFalse(Plugin.HasProtonDbLink(game), "The missing-data update must not skip this game");
+            Assert.IsTrue(updater.Apply(game, mapping));
+
+            CollectionAssert.AreEqual(new[] { "http://example.com/wiki", "https://www.protondb.com/app/220" }, game.Links.Select(l => l.Url));
+            Assert.IsTrue(Plugin.HasProtonDbLink(game));
+            Assert.IsFalse(updater.Apply(game, mapping), "Nothing left to change");
+        }
+
+        [Test]
+        public void SavedUnsafeProtonDbLink_IsLeftAloneWhenLinksAreOff()
+        {
+            var settings = new SteamDeckProtonDbSettings { EnableProtonDbLink = false };
+            var game = new Game("Test") { Links = new ObservableCollection<Link> { new Link("ProtonDB", "http://example.com/") } };
+
+            new MetadataUpdater(new InMemoryMetadataDatabaseAdapter(), settings)
+                .Apply(game, new MetadataProcessor(settings).Map(220, SteamDeckCompatibility.Unknown, new ProtonDbResult { Tier = ProtonDbTier.Gold }));
+
+            Assert.AreEqual("http://example.com/", game.Links.Single().Url);
+        }
     }
 }

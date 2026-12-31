@@ -97,15 +97,13 @@ namespace SteamDeckProtonDb
                         }
                     }
 
-                    var statusCode = (int)response.StatusCode;
-                    // On 4xx (client error, excluding 429 rate limiting), return immediately as confirmed no data
-                    if (statusCode >= 400 && statusCode < 500 && statusCode != 429)
+                    if (SafeHttp.IsNotFound(response))
                     {
-                        logger.Debug($"ProtonDB API returned client error {response.StatusCode} for appId {appId}");
+                        logger.Debug($"ProtonDB has no data for appId {appId} ({response.StatusCode})");
                         return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = false };
                     }
 
-                    logger.Debug($"ProtonDB API returned transient error {response.StatusCode} for appId {appId}");
+                    logger.Debug($"ProtonDB API returned error {response.StatusCode} for appId {appId}");
                     return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = true };
                 }
             }
@@ -169,13 +167,14 @@ namespace SteamDeckProtonDb
                                 var tierStr2 = tierMatch.Success ? tierMatch.Groups["tier"].Value : null;
                                 var url2 = urlMatch.Success ? urlMatch.Groups["url"].Value : null;
                                 var tier2 = ParseTier(tierStr2);
-                                return new ProtonDbResult { Tier = tier2, Url = url2, IsTransientFailure = false };
+                                return new ProtonDbResult { Tier = tier2, Url = url2, IsTransientFailure = string.IsNullOrWhiteSpace(tierStr2) };
                             }
                         }
                         catch { }
                     }
 
-                    return new ProtonDbResult { Tier = tier, Url = url, IsTransientFailure = false };
+                    // Without any rating field this is not a ProtonDB summary, for example an error message
+                    return new ProtonDbResult { Tier = tier, Url = url, IsTransientFailure = string.IsNullOrWhiteSpace(tierStr) };
                 }
             }
             catch (Exception ex)
