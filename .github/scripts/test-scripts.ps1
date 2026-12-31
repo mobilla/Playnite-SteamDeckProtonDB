@@ -82,10 +82,9 @@ try {
         $tool = @{ FileName = 'bad.bin'; Url = 'https://invalid.invalid/'; Sha256 = '0' * 64 }
         Assert-Throws 'SHA-256 mismatch' { Get-PinnedFile -Tool $tool -Directory $temp }
     }
-    Test-Case 'CI uses the pinned NuGet version' {
-        $ci = Get-Content "$repo/.github/workflows/ci.yml" -Raw
-        if ($ci -notmatch "nuget-version: '([\d.]+)'") { throw 'nuget-version not found in ci.yml' }
-        Assert-Equal "nuget-$($Matches[1]).exe" $PinnedTools.NuGet.FileName
+    Test-Case 'workflows run no nuget.exe except the pinned one' {
+        $found = @(Select-String -Path "$repo/.github/workflows/*.yml" -Pattern 'setup-nuget', '^\s*(run:\s*)?nuget(\.exe)?\s')
+        if ($found) { throw "unchecked nuget: $($found -join '; ')" }
     }
 
     Test-Case 'package with the right version and files passes' {

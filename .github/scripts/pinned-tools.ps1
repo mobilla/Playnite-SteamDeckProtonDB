@@ -4,7 +4,6 @@
 # To update a tool, change its version, URL and hash together. Dependabot does not cover these.
 #   nuget.exe: versions at https://dist.nuget.org/tools.json. Hash the download and check that
 #              Get-AuthenticodeSignature reports a valid Microsoft signature.
-#              Keep nuget-version in .github/workflows/ci.yml the same.
 #   Playnite:  the .7z on https://github.com/JosefNemec/Playnite/releases, which shows its digest.
 $PinnedTools = @{
     NuGet = @{

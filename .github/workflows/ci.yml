@@ -25,11 +25,6 @@ jobs:
       with:
         dotnet-version: '8.0.x'
 
-    - name: Setup NuGet
-      uses: NuGet/setup-nuget@fd55a6f3b34392fa83fde1454582407d8c714123 # v4.0
-      with:
-        nuget-version: '8.0.1' # Same as .github/scripts/pinned-tools.ps1
-
     - name: Check version files and release scripts
       shell: pwsh
       run: |
@@ -39,7 +34,9 @@ jobs:
     - name: Restore NuGet packages
       shell: pwsh
       run: |
-        nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
+        . .github/scripts/pinned-tools.ps1
+        $nuget = Get-PinnedNuGet
+        & $nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj --locked-mode
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
