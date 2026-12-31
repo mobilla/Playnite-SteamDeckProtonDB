@@ -6,9 +6,9 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NUnit" Version="3.13.3" />
-    <PackageReference Include="NUnitLite" Version="3.13.3" />
-    <PackageReference Include="Polly.Core" Version="8.6.5" />
+    <PackageReference Include="NUnit" Version="5.1.0" />
+    <PackageReference Include="NUnitLite" Version="5.1.0" />
+    <PackageReference Include="Polly.Core" Version="8.9.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\SteamDeckProtonDb\SteamDeckProtonDb.csproj" />
