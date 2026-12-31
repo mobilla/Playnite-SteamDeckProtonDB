@@ -116,7 +116,9 @@ In **Actions** → **Release Build** → **Run workflow**, enter the tag of a pu
 
 ### Updating build tools
 
-`nuget.exe` and Playnite's Toolbox are pinned by version and SHA-256 in [pinned-tools.ps1](../.github/scripts/pinned-tools.ps1), which explains how to update them. Scripts keep their copies in `.tools/` and check the hash on every use. Dependabot updates the GitHub Actions and NuGet packages, but not these tools.
+`nuget.exe` and Playnite's Toolbox are pinned by version and SHA-256 in [pinned-tools.ps1](../.github/scripts/pinned-tools.ps1), which explains how to update them. Scripts keep their copies in `.tools/` and check the hash on every use. Dependabot updates the GitHub Actions, but not these tools.
+
+Update NuGet packages by hand, on Windows. Keep Polly.Core at the same version in the plugin (`packages.config` and the reference paths in `SteamDeckProtonDb.csproj`) and in the tests (`SteamDeckProtonDb.Tests.csproj`), so the tests run against the version that ships.
 
 After changing a `PackageReference` in the test project, run `dotnet restore SteamDeckProtonDb.Tests` and commit `packages.lock.json`.
 

@@ -14,6 +14,9 @@ updates:
       - /SteamDeckProtonDb.Tests
     schedule:
       interval: monthly
+    # No routine update PRs: Dependabot writes a lock file that the locked restore in CI rejects, and it
+    # updated Polly.Core in the tests but not in the plugin. Update by hand, see docs/DEVELOPERS.md.
+    open-pull-requests-limit: 0
     groups:
       nuget:
         patterns: ['*']
