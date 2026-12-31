@@ -1,5 +1,14 @@
 AddonId: SteamDeckProtonDb_78f86cf5-abfd-47e9-b753-6b81c29132ed
 Packages:
+  - Version: 1.2.0
+    RequiredApiVersion: 6.2.0
+    ReleaseDate: 2026-12-31
+    PackageUrl: https://github.com/mobilla/Playnite-SteamDeckProtonDB/releases/download/v1.2.0/SteamDeckProtonDb_78f86cf5-abfd-47e9-b753-6b81c29132ed_1_2_0.pext
+    Changelog:
+      - 'The ProtonDB API URL in settings must now use `https://`, unless it points to `localhost`. If yours uses `http://` for another address, ProtonDB ratings are paused and a notification tells you how to fix it. Your existing tags are kept. After fixing the URL, update any games you added while ratings were paused.'
+      - 'ProtonDB links are only added if they point to protondb.com. Updating a game also replaces a link named "ProtonDB" that points anywhere else.'
+      - 'A failed ProtonDB or Steam Deck lookup no longer removes a game''s existing tags and features.'
+      - 'Very large responses and insecure redirects from Steam or ProtonDB are now rejected.'
   - Version: 1.1.0
     RequiredApiVersion: 6.2.0
     ReleaseDate: 2026-12-30
