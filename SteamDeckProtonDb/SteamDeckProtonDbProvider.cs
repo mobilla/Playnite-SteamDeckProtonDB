@@ -512,7 +512,7 @@ namespace SteamDeckProtonDb
 
         public MappingResult Map(int appId, SteamDeckCompatibility deck, ProtonDbResult proton)
         {
-            var result = new MappingResult();
+            var result = new MappingResult { ProtonDbUnavailable = proton?.IsTransientFailure == true };
 
             // Map Steam Deck compatibility to tags/features (categories removed)
             switch (deck)
@@ -560,7 +560,8 @@ namespace SteamDeckProtonDb
                 var tierFeature = $"{settings.ProtonDbFeaturePrefix}{tierName}";
                 if (!result.Features.Contains(tierFeature))
                     result.Features.Add(tierFeature);
-                result.ProtonDbUrl = proton?.Url;
+                // Checked here too, because entries cached by older versions can hold any link
+                result.ProtonDbUrl = ProtonDbUrls.GetSafeLink(proton?.Url, appId);
             }
 
             return result;
@@ -772,7 +773,7 @@ namespace SteamDeckProtonDb
                 EnsureTagLookups();
 
                 // Remove only plugin-owned tags (steamdeck:/protondb:) that are no longer desired; keep user tags intact
-                if (MetadataUpdaterHelpers.RemovePluginTags(game, tagsById, desiredTags, settings))
+                if (MetadataUpdaterHelpers.RemovePluginTags(game, tagsById, desiredTags, settings, keepProtonDb: result.ProtonDbUnavailable))
                 {
                     changed = true;
                 }
@@ -824,7 +825,7 @@ namespace SteamDeckProtonDb
                 EnsureFeatureLookups();
 
                 // Remove only plugin-owned features (Steamdeck*/Protondb*) that are no longer desired; keep user features intact
-                if (MetadataUpdaterHelpers.RemovePluginFeatures(game, featuresById, desiredFeatures, settings))
+                if (MetadataUpdaterHelpers.RemovePluginFeatures(game, featuresById, desiredFeatures, settings, keepProtonDb: result.ProtonDbUnavailable))
                 {
                     changed = true;
                 }
@@ -922,7 +923,7 @@ namespace SteamDeckProtonDb
             return RemovePluginTags(game, tagLookup, desiredTags, settings);
         }
 
-        internal static bool RemovePluginTags(Game game, IDictionary<Guid, Tag> tagLookup, IEnumerable<string> desiredTags, SteamDeckProtonDbSettings settings)
+        internal static bool RemovePluginTags(Game game, IDictionary<Guid, Tag> tagLookup, IEnumerable<string> desiredTags, SteamDeckProtonDbSettings settings, bool keepProtonDb = false)
         {
             if (game?.TagIds == null || !game.TagIds.Any() || tagLookup == null || tagLookup.Count == 0)
             {
@@ -935,6 +936,11 @@ namespace SteamDeckProtonDb
             foreach (var tagId in game.TagIds)
             {
                 if (!tagLookup.TryGetValue(tagId, out var tag) || string.IsNullOrEmpty(tag.Name))
+                {
+                    continue;
+                }
+
+                if (keepProtonDb && HasPrefix(tag.Name, settings?.ProtonDbTagPrefix ?? "protondb:"))
                 {
                     continue;
                 }
@@ -953,6 +959,11 @@ namespace SteamDeckProtonDb
             }
 
             return false;
+        }
+
+        private static bool HasPrefix(string name, string prefix)
+        {
+            return !string.IsNullOrWhiteSpace(prefix) && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static bool IsPluginTag(Tag tag, SteamDeckProtonDbSettings settings)
@@ -997,7 +1008,7 @@ namespace SteamDeckProtonDb
             return RemovePluginFeatures(game, featureLookup, desiredFeatures, settings);
         }
 
-        internal static bool RemovePluginFeatures(Game game, IDictionary<Guid, GameFeature> featureLookup, IEnumerable<string> desiredFeatures, SteamDeckProtonDbSettings settings)
+        internal static bool RemovePluginFeatures(Game game, IDictionary<Guid, GameFeature> featureLookup, IEnumerable<string> desiredFeatures, SteamDeckProtonDbSettings settings, bool keepProtonDb = false)
         {
             if (game?.FeatureIds == null || !game.FeatureIds.Any() || featureLookup == null || featureLookup.Count == 0)
             {
@@ -1010,6 +1021,11 @@ namespace SteamDeckProtonDb
             foreach (var featureId in game.FeatureIds)
             {
                 if (!featureLookup.TryGetValue(featureId, out var feature) || string.IsNullOrEmpty(feature.Name))
+                {
+                    continue;
+                }
+
+                if (keepProtonDb && HasPrefix(feature.Name, settings?.ProtonDbFeaturePrefix ?? "Protondb "))
                 {
                     continue;
                 }
@@ -1088,5 +1104,8 @@ namespace SteamDeckProtonDb
         public List<string> Tags { get; set; } = new List<string>();
         public List<string> Features { get; set; } = new List<string>();
         public string ProtonDbUrl { get; set; }
+
+        /// <summary>The ProtonDB lookup failed, so a missing rating does not mean the game has none.</summary>
+        internal bool ProtonDbUnavailable { get; set; }
     }
 }

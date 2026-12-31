@@ -27,12 +27,7 @@ namespace SteamDeckProtonDb
     // for common Deck-related tokens in the JSON payload and returns a conservative result.
     public class LocalSteamDeckSource : ISteamDeckSourceWithStatus
     {
-        private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(() =>
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            client.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
-            return client;
-        });
+        private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
         private static readonly Regex resolvedCategoryRegex = new Regex("\"resolved_category\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
         private static readonly Regex successOneRegex = new Regex("\"success\"\\s*:\\s*1", RegexOptions.Compiled);
         private readonly HttpClient http;
@@ -64,7 +59,7 @@ namespace SteamDeckProtonDb
             try
             {
                 using (var resp = await rateLimiterService.ExecuteSteamStoreAsync(
-                    async token => await http.GetAsync(url, token).ConfigureAwait(false),
+                    async token => await SafeHttp.GetAsync(http, new Uri(url), token).ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 {
                     logger.Debug($"Steam Deck API response for appId {appId}: {resp.StatusCode}");

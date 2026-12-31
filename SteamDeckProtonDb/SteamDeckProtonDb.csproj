@@ -77,6 +77,8 @@
   <Compile Include="CacheManager.cs" />
     <Compile Include="Constants.cs" />
     <Compile Include="ProtonDbClient.cs" />
+    <Compile Include="ProtonDbUrls.cs" />
+    <Compile Include="SafeHttp.cs" />
      <Compile Include="RateLimiterService.cs" />
     <Compile Include="SteamDeckSource.cs" />
     <Compile Include="SteamDeckProtonDb.cs" />

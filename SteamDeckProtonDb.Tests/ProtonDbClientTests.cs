@@ -29,7 +29,7 @@ namespace SteamDeckProtonDb.Tests
         [Test]
         public async Task ParsesValidJson_ReturnsTierAndUrl()
         {
-            var json = "{ \"tier\": \"Platinum\", \"url\": \"https://protondb.example/app/123\" }";
+            var json = "{ \"tier\": \"Platinum\", \"url\": \"https://www.protondb.com/app/123\" }";
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json)
@@ -42,7 +42,7 @@ namespace SteamDeckProtonDb.Tests
 
                 Assert.IsNotNull(result);
                 Assert.AreEqual(ProtonDbTier.Platinum, result.Tier);
-                Assert.AreEqual("https://protondb.example/app/123", result.Url);
+                Assert.AreEqual("https://www.protondb.com/app/123", result.Url);
                 return;
             }
         }

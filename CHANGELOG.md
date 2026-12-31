@@ -4,6 +4,13 @@ Playnite shows these entries to users when it offers an update, so write them fo
 
 Before tagging a release, rename `Unreleased` to the version number (for example `## 1.1.0`). The release fails if there is no section for the tagged version.
 
+## Unreleased
+
+- The ProtonDB API URL in settings must now use `https://`. If yours uses `http://`, ProtonDB ratings are paused and a notification tells you how to fix it. Your existing tags are kept.
+- ProtonDB links are only added if they point to protondb.com.
+- A failed ProtonDB lookup no longer removes a game's existing ProtonDB tags and features.
+- Very large responses and insecure redirects from Steam or ProtonDB are now rejected.
+
 ## 1.1.0
 
 - Features can now be selected as a field when downloading metadata.

@@ -1,0 +1,62 @@
+using System;
+
+namespace SteamDeckProtonDb
+{
+    /// <summary>
+    /// Checks for the configurable API URL and for links that come from API responses.
+    /// </summary>
+    internal static class ProtonDbUrls
+    {
+        internal const string DefaultApiUrlFormat = "https://www.protondb.com/api/v1/reports/summaries/{0}.json";
+
+        internal static string GetAppPage(int appId)
+        {
+            return $"https://www.protondb.com/app/{appId}";
+        }
+
+        internal static bool IsValidApiUrlFormat(string format)
+        {
+            return TryBuildApiUri(format, 123, out _);
+        }
+
+        /// <summary>
+        /// Fills in the App ID. Fails unless the format has a {0} placeholder and gives an HTTPS URL.
+        /// </summary>
+        internal static bool TryBuildApiUri(string format, int appId, out Uri uri)
+        {
+            uri = null;
+            if (string.IsNullOrWhiteSpace(format) || !format.Contains("{0}"))
+            {
+                return false;
+            }
+
+            try
+            {
+                return Uri.TryCreate(string.Format(format, appId), UriKind.Absolute, out uri)
+                    && uri.Scheme == Uri.UriSchemeHttps;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Returns the link if it is an HTTPS page on protondb.com, otherwise the game's standard ProtonDB page.
+        /// </summary>
+        internal static string GetSafeLink(string url, int appId)
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                && uri.Scheme == Uri.UriSchemeHttps
+                && uri.IsDefaultPort
+                && string.IsNullOrEmpty(uri.UserInfo)
+                && (uri.Host.Equals("protondb.com", StringComparison.OrdinalIgnoreCase)
+                    || uri.Host.EndsWith(".protondb.com", StringComparison.OrdinalIgnoreCase)))
+            {
+                return uri.AbsoluteUri;
+            }
+
+            return GetAppPage(appId);
+        }
+    }
+}

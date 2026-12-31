@@ -21,8 +21,8 @@ namespace SteamDeckProtonDb.Tests
 
         [TestCase("https://www.protondb.com/api/v1/reports/summaries/{0}.json")]
         [TestCase("https://example.com/api/games/{0}")]
-        [TestCase("http://localhost:8080/protondb/{0}.json")]
-        public void VerifySettings_ValidCustomHttpOrHttpsUrl_IsValid(string url)
+        [TestCase("https://localhost:8443/protondb/{0}.json")]
+        public void VerifySettings_ValidCustomHttpsUrl_IsValid(string url)
         {
             var settings = new SteamDeckProtonDbSettings
             {
@@ -65,11 +65,13 @@ namespace SteamDeckProtonDb.Tests
             Assert.IsTrue(errors.Any(e => e.IndexOf("{0}", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
+        [TestCase("http://example.com/api/{0}.json")]
+        [TestCase("http://localhost:8080/protondb/{0}.json")]
         [TestCase("ftp://example.com/api/{0}.json")]
         [TestCase("file:///C:/temp/{0}.json")]
         [TestCase("javascript://example.com/{0}")]
         [TestCase("relative/path/{0}.json")]
-        public void VerifySettings_NonHttpOrRelativeApiUrl_ReturnsError(string url)
+        public void VerifySettings_NonHttpsOrRelativeApiUrl_ReturnsError(string url)
         {
             var settings = new SteamDeckProtonDbSettings
             {

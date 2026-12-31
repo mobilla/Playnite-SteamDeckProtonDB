@@ -43,7 +43,7 @@ namespace SteamDeckProtonDb.Tests
         [Test]
         public async Task ProtonDbClient_RetriesOn429_ThenSucceeds()
         {
-            var json = "{ \"tier\": \"Gold\", \"url\": \"https://protondb.example/app/789\" }";
+            var json = "{ \"tier\": \"Gold\", \"url\": \"https://www.protondb.com/app/789\" }";
 
             var handler = new SequencedHandler(new Func<HttpRequestMessage, HttpResponseMessage>[]
             {
@@ -60,7 +60,7 @@ namespace SteamDeckProtonDb.Tests
                 var result = await client.GetGameSummaryAsync(789);
                 Assert.IsNotNull(result);
                 Assert.AreEqual(ProtonDbTier.Gold, result.Tier);
-                Assert.AreEqual("https://protondb.example/app/789", result.Url);
+                Assert.AreEqual("https://www.protondb.com/app/789", result.Url);
                 Assert.AreEqual(3, handler.CallCount, "Expected 2 retries before success");
             }
         }

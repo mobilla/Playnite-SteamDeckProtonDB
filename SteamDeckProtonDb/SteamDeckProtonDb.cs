@@ -83,13 +83,9 @@ namespace SteamDeckProtonDb
             }
         }
 
+        internal const string ApiUrlNotificationId = "SteamDeckProtonDb_InvalidApiUrl";
         private static readonly ILogger logger = LogManager.GetLogger();
-        private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(() =>
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            client.DefaultRequestHeaders.Add("User-Agent", Constants.UserAgent);
-            return client;
-        });
+        private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
         private static readonly DataContractJsonSerializer steamStoreSearchSerializer =
             new DataContractJsonSerializer(typeof(SteamStoreSearchResponse));
 
@@ -120,6 +116,7 @@ namespace SteamDeckProtonDb
         {
             settings = new SteamDeckProtonDbSettings(this);
             settings.SettingsSaved += InvalidateSharedServices;
+            settings.SettingsSaved += UpdateApiUrlNotification;
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -549,18 +546,7 @@ namespace SteamDeckProtonDb
                 var url = $"https://store.steampowered.com/api/storesearch/?term={searchTerm}&l=en&cc=US";
 
                 using (var response = await limiter.ExecuteSteamStoreAsync(
-                    async token =>
-                    {
-                        using (var request = new HttpRequestMessage(HttpMethod.Get, url))
-                        {
-                            if (client.DefaultRequestHeaders.UserAgent.Count == 0)
-                            {
-                                request.Headers.TryAddWithoutValidation("User-Agent", Constants.UserAgent);
-                            }
-
-                            return await client.SendAsync(request, token).ConfigureAwait(false);
-                        }
-                    },
+                    async token => await SafeHttp.GetAsync(client, new Uri(url), token).ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 {
                     if (response == null || !response.IsSuccessStatusCode || response.Content == null)
@@ -790,6 +776,37 @@ namespace SteamDeckProtonDb
             }
 
             return dialogs.ShowMessage(message, caption, button);
+        }
+
+        public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
+        {
+            UpdateApiUrlNotification();
+        }
+
+        private void UpdateApiUrlNotification()
+        {
+            UpdateApiUrlNotification(PlayniteApi?.Notifications, settings, () => OpenSettingsView());
+        }
+
+        /// <summary>
+        /// Tells the user when a saved API URL is not usable, since they would otherwise only see missing ratings.
+        /// </summary>
+        internal static void UpdateApiUrlNotification(INotificationsAPI notifications, SteamDeckProtonDbSettings settings, Action openSettings)
+        {
+            if (notifications == null || settings == null)
+            {
+                return;
+            }
+
+            notifications.Remove(ApiUrlNotificationId);
+            if (settings.EnableProtonDbSync && !ProtonDbUrls.IsValidApiUrlFormat(settings.ProtonDbApiUrl))
+            {
+                notifications.Add(new NotificationMessage(
+                    ApiUrlNotificationId,
+                    "Steam Deck & ProtonDB: ProtonDB ratings are paused. " + SteamDeckProtonDbSettings.InvalidApiUrlMessage + " Click to open settings; the URL is on the Advanced tab.",
+                    NotificationType.Error,
+                    openSettings));
+            }
         }
 
         public override void OnLibraryUpdated(OnLibraryUpdatedEventArgs args)
