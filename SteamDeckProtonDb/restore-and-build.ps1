@@ -1,29 +1,18 @@
+#Requires -Version 7
 param()
 
-# Downloads nuget.exe if missing, restores NuGet packages, then builds the project.
+# Restores NuGet packages with the pinned nuget.exe, builds the project and runs the tests.
+$ErrorActionPreference = 'Stop'
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$nugetPath = Join-Path $scriptRoot 'nuget.exe'
 $solution = Join-Path $scriptRoot 'SteamDeckProtonDb.sln'
 $proj = Join-Path $scriptRoot 'SteamDeckProtonDb.csproj'
 
-function Download-NuGet {
-    param($OutPath)
-    $url = 'https://dist.nuget.org/win-x86-commandline/latest/nuget.exe'
-    Write-Host "Downloading nuget.exe from $url to $OutPath"
-    Invoke-WebRequest -Uri $url -OutFile $OutPath -UseBasicParsing
-}
-
-if (-not (Test-Path $nugetPath)) {
-    try {
-        Download-NuGet -OutPath $nugetPath
-    } catch {
-        Write-Error "Failed to download nuget.exe: $_"
-        exit 2
-    }
-}
+# Downloads nuget.exe if needed and stops if its SHA-256 is wrong
+. (Join-Path $scriptRoot '..' '.github' 'scripts' 'pinned-tools.ps1')
+$nugetPath = Get-PinnedNuGet
 
 Write-Host "Restoring NuGet packages for solution: $solution"
-& $nugetPath restore $solution
+& $nugetPath restore $solution -PackagesDirectory (Join-Path $scriptRoot 'packages')
 if ($LASTEXITCODE -ne 0) {
     Write-Error "nuget restore failed with exit code $LASTEXITCODE"
     exit $LASTEXITCODE
@@ -50,7 +39,12 @@ Write-Host "XAML file verified in output directory."
 # Build and run tests
 $testProj = Join-Path (Split-Path $scriptRoot -Parent) 'SteamDeckProtonDb.Tests' 'SteamDeckProtonDb.Tests.csproj'
 Write-Host "Building and running tests: $testProj"
-dotnet build $testProj
+dotnet restore $testProj --locked-mode
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Test restore failed with exit code $LASTEXITCODE"
+    exit $LASTEXITCODE
+}
+dotnet build $testProj --no-restore
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Test build failed with exit code $LASTEXITCODE"
     exit $LASTEXITCODE
@@ -58,7 +52,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Push-Location (Split-Path $testProj -Parent)
 try {
-    dotnet run
+    dotnet run --no-build
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Tests failed with exit code $LASTEXITCODE"
         exit $LASTEXITCODE

@@ -40,6 +40,9 @@ TestResults/
 *.nuget.targets
 nuget.exe
 
+# Pinned build tools (see .github/scripts/pinned-tools.ps1)
+.tools/
+
 # NuGet directory
 packages/
 
@@ -48,6 +51,7 @@ publish/
 PublishProfiles/
 *.pext
 *.zip
+SteamDeckProtonDb/package/
 
 # Rider
 .idea/

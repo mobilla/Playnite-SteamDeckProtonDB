@@ -10,27 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  # The main ruleset requires this check by name. Keep the name, and run it on every pull request.
   build-and-test:
     runs-on: windows-latest
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         dotnet-version: '8.0.x'
 
-    - name: Setup NuGet
-      uses: NuGet/setup-nuget@v2
+    - name: Check version files and release scripts
+      shell: pwsh
+      run: |
+        .github/scripts/check-version.ps1
+        .github/scripts/test-scripts.ps1
 
     - name: Restore NuGet packages
       shell: pwsh
       run: |
-        nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
+        . .github/scripts/pinned-tools.ps1
+        $nuget = Get-PinnedNuGet
+        & $nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
+        dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj --locked-mode
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Build plugin

@@ -2,7 +2,7 @@
 
 Playnite shows these entries to users when it offers an update, so write them for players, not developers.
 
-Before tagging a release, rename `Unreleased` to the version number (for example `## 1.1.0`). The release fails if there is no section for the tagged version.
+Before tagging a release, rename `Unreleased` to the version number (for example `## 1.1.0`). The release fails if there is no section for the tagged version. See [Releasing](docs/DEVELOPERS.md#releasing) for all the steps.
 
 ## 1.1.0
 

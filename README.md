@@ -108,6 +108,31 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
 
 Note: ProtonDB data depends on community reports and may not reflect the very latest game updates.
 
+## Security and privacy
+
+- **Network access**: The plugin contacts `store.steampowered.com` and `www.protondb.com`. Requests contain the game's Steam App ID. If you enable matching for non-Steam games, the game's name is sent to the Steam Store search. If you set a custom **ProtonDB API URL**, ProtonDB lookups go there instead.
+- **Admin actions**: None. The plugin never asks for administrator rights.
+- **Stored credentials**: None. It needs no account, password or API key. Settings and cached ratings are stored unencrypted in Playnite's extension data folder.
+- **Other programs**: The package contains no programs or installers. The plugin does not update itself; updates come through Playnite.
+
+### Verify a download
+
+Releases after 1.1.0 include `SHA256SUMS.txt`. Run this in PowerShell in your download folder and compare the result with that file:
+
+```powershell
+Get-FileHash .\SteamDeckProtonDb_*.pext
+```
+
+To check that the package was built by this repository's release workflow, use the [GitHub CLI](https://cli.github.com/) with the full file name:
+
+```powershell
+gh attestation verify <file>.pext --repo mobilla/Playnite-SteamDeckProtonDB
+```
+
+These checks are for packages you download yourself. Playnite does not check them when it installs an update.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
 ## Support
 
 - **Report bugs or request features**: [GitHub Issues](https://github.com/mobilla/Playnite-SteamDeckProtonDB/issues)

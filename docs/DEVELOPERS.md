@@ -17,8 +17,9 @@ This guide is for developers who want to build, test, or contribute to the Steam
 ### Prerequisites
 
 - Windows with the .NET 8 SDK and the .NET Framework 4.6.2 targeting pack
-- PowerShell 5.1 or later
-- NuGet CLI on PATH for the manual build. The build script downloads it when needed.
+- PowerShell 7 or later
+- 7-Zip, only for `release-build.ps1`
+- NuGet CLI on PATH for the manual build. The build scripts download a pinned copy.
 
 ### Quick Build
 
@@ -44,7 +45,7 @@ If you prefer to build manually:
 ```powershell
 # Run from the repository root
 nuget restore SteamDeckProtonDb/SteamDeckProtonDb.sln -PackagesDirectory SteamDeckProtonDb/packages
-dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
+dotnet restore SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj --locked-mode
 dotnet build SteamDeckProtonDb/SteamDeckProtonDb.csproj --no-restore
 dotnet build SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj --no-restore
 dotnet run --no-build --project SteamDeckProtonDb.Tests/SteamDeckProtonDb.Tests.csproj
@@ -78,15 +79,46 @@ Test results are saved to `TestResult.xml` in the test project directory.
 
 ## Releasing
 
-1. Make sure [CHANGELOG.md](../CHANGELOG.md) has entries under the version you plan to tag, for example `## 1.1.0`. If the entries are under `Unreleased`, rename that heading. Playnite shows these entries to users.
-2. Merge to `main`.
-3. Tag that commit and push the tag to GitHub: `git tag v1.1.0` then `git push origin v1.1.0`.
+Playnite installs whatever the [installer manifest](addon-manifests/SteamDeckProtonDb-installer.yaml) on `main` lists. Merging a change to that file is what ships an update.
 
-The release workflow builds and tests the plugin, creates a GitHub Release, adds the version to the installer manifest, verifies the manifests and pushes them to `main`. If verification fails, nothing is pushed and users are not offered the update; the GitHub Release already exists.
+### Steps
+
+1. In a pull request, set the new version and merge it to `main`:
+   - `Version` in `SteamDeckProtonDb/extension.yaml`, for example `1.2.0`
+   - `AssemblyVersion` and `AssemblyFileVersion` in `SteamDeckProtonDb/Properties/AssemblyInfo.cs`, for example `1.2.0.0`
+   - The heading in [CHANGELOG.md](../CHANGELOG.md), from `Unreleased` to `1.2.0`. Playnite shows these entries to users.
+2. Check that the package builds: `.\SteamDeckProtonDb\release-build.ps1 -Version 1.2.0`
+3. Tag the merged commit and push the tag to GitHub: `git tag v1.2.0`, then `git push origin v1.2.0`.
+4. Wait for the **Release Build** workflow. It has three jobs:
+   - **build** tests and packs the plugin. It checks the version and never changes it.
+   - **publish** checks the hashes, attests the package and creates the GitHub Release with `SHA256SUMS.txt`.
+   - **manifest** adds the version to the installer manifest, verifies it with Toolbox and pushes a `release/v1.2.0` branch.
+5. Open a pull request from `release/v1.2.0`. The manifest job's summary has the link. Check the version, URL and changelog, then merge it. Users are now offered the update.
+
+Open that pull request yourself. One opened by the workflow's own token may not start CI.
 
 ### Prereleases
 
-A tag with a suffix, such as `v1.1.0-rc1`, creates a GitHub prerelease and leaves the manifests alone, so Playnite does not offer it to anyone. Testers install the `.pext` by hand. It reports itself as `1.1.0`, so Playnite will not offer them the final `1.1.0` as an update; they need to install that by hand too.
+A tag with a suffix, such as `v1.2.0-rc1`, creates a GitHub prerelease and skips the manifest job, so Playnite does not offer it to anyone. The version files must already say `1.2.0`. Testers install the `.pext` by hand. It reports itself as `1.2.0`, so Playnite will not offer them the final `1.2.0` as an update; they need to install that by hand too.
+
+Use a prerelease to test changes to the build and publish jobs.
+
+### Dry run of the manifest job
+
+In **Actions** → **Release Build** → **Run workflow**, enter the tag of a published stable release, such as `v1.1.0`. It does everything except push the branch.
+
+### If a release fails
+
+- **build failed**: Nothing was published. If the cause was temporary, re-run the job. Otherwise fix it on `main` and use a new tag, because `v*` tags should not be moved.
+- **publish failed**: Delete the leftover draft release, if there is one, then use **Re-run failed jobs**. If the release did get published, the job checks that it holds the same files and continues with the manifest. Do not re-run all jobs: that builds a new package, which will not match.
+- **manifest failed**: The release is public, but users are not offered it. Re-run the job. If the branch already exists from an earlier run, delete it first.
+- **The release itself is bad**: Do not merge the manifest pull request. Release a new patch version. If the manifest is already merged, a new patch version is also the fix.
+
+### Updating build tools
+
+`nuget.exe` and Playnite's Toolbox are pinned by version and SHA-256 in [pinned-tools.ps1](../.github/scripts/pinned-tools.ps1), which explains how to update them. Scripts keep their copies in `.tools/` and check the hash on every use. Dependabot updates the GitHub Actions and NuGet packages, but not these tools.
+
+After changing a `PackageReference` in the test project, run `dotnet restore SteamDeckProtonDb.Tests` and commit `packages.lock.json`.
 
 ## Architecture
 
