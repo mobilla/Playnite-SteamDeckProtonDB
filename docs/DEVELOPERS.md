@@ -110,7 +110,7 @@ In **Actions** → **Release Build** → **Run workflow**, enter the tag of a pu
 ### If a release fails
 
 - **build failed**: Nothing was published. If the cause was temporary, re-run the job. Otherwise fix it on `main` and use a new tag, because `v*` tags should not be moved.
-- **publish failed**: Delete the leftover draft release, if there is one, then re-run the job.
+- **publish failed**: Delete the leftover draft release, if there is one, then use **Re-run failed jobs**. If the release did get published, the job checks that it holds the same files and continues with the manifest. Do not re-run all jobs: that builds a new package, which will not match.
 - **manifest failed**: The release is public, but users are not offered it. Re-run the job. If the branch already exists from an earlier run, delete it first.
 - **The release itself is bad**: Do not merge the manifest pull request. Release a new patch version. If the manifest is already merged, a new patch version is also the fix.
 

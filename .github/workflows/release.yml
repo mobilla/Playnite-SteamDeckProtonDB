@@ -130,6 +130,23 @@ jobs:
       run: |
         flags=()
         if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+
+        # A re-run can find the release already published, if only the reply to the last attempt was lost.
+        # Continue then, so that the manifest job can run, but only if it holds exactly these files.
+        existing="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
+          --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) \([.assets[].name] | sort | join(" "))"' || true)"
+        if [ -n "$existing" ]; then
+          if [ "$existing" != "draft=false prerelease=$PRERELEASE SHA256SUMS.txt $PACKAGE" ]; then
+            echo "::error::$GITHUB_REF_NAME already has a different release ($existing). See 'If a release fails' in docs/DEVELOPERS.md"
+            exit 1
+          fi
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published"
+          cmp "$RUNNER_TEMP/published/$PACKAGE" "$PACKAGE"
+          cmp "$RUNNER_TEMP/published/SHA256SUMS.txt" SHA256SUMS.txt
+          echo "$GITHUB_REF_NAME is already published with these files"
+          exit 0
+        fi
+
         gh release create "$GITHUB_REF_NAME" "$PACKAGE" SHA256SUMS.txt \
           --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
           --notes-file release-notes.md --generate-notes "${flags[@]}"
