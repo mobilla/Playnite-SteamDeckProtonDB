@@ -408,6 +408,51 @@ namespace SteamDeckProtonDb.Tests
             CollectionAssert.AreEquivalent(kept ? new[] { "Steamdeck Verified", "Protondb Gold" } : new string[0], db.GetFeatureNames(game));
         }
 
+        [Test]
+        public async Task CacheEntriesFromOlderVersions_AreNotUsed()
+        {
+            // 1.1.0 cached errors as "no data"
+            var cache = new InMemoryCacheManager();
+            cache.SetCached("proton_220", new ProtonDbResult());
+            cache.SetCached("deck_220", SteamDeckCompatibility.Unknown);
+            var fetcher = new MetadataFetcher(
+                new FakeProtonClient(new ProtonDbResult { Tier = ProtonDbTier.Gold }), new FakeDeckSource(SteamDeckCompatibility.Verified), cache);
+
+            Assert.IsFalse(fetcher.TryGetCachedProtonDbSummary(220, out _));
+            Assert.IsFalse(fetcher.TryGetCachedDeckCompatibility(220, out _));
+            var fetched = await fetcher.GetBothAsync(220);
+            Assert.AreEqual(ProtonDbTier.Gold, fetched.Proton.Tier);
+            Assert.AreEqual(SteamDeckCompatibility.Verified, fetched.Deck);
+        }
+
+        [TestCase(true, false, new[] { "Status Deck Playable", "Status Gold" })]
+        [TestCase(false, true, new[] { "Status Deck Verified", "Status Silver" })]
+        public void FeatureNamesSharingAPrefix_FollowTheirOwnLookup(bool protonFailed, bool deckFailed, string[] expected)
+        {
+            var db = new InMemoryMetadataDatabaseAdapter();
+            var settings = new SteamDeckProtonDbSettings
+            {
+                EnableFeatures = true,
+                ProtonDbFeaturePrefix = "Status ",
+                SteamDeckVerifiedFeature = "Status Deck Verified",
+                SteamDeckPlayableFeature = "Status Deck Playable"
+            };
+            var updater = new MetadataUpdater(db, settings);
+            var processor = new MetadataProcessor(settings);
+            var game = new Game("Test");
+            updater.Apply(game, processor.Map(220, SteamDeckCompatibility.Verified, new ProtonDbResult { Tier = ProtonDbTier.Gold }));
+
+            updater.Apply(game, processor.Map(220, new FetchResult
+            {
+                Deck = deckFailed ? SteamDeckCompatibility.Unknown : SteamDeckCompatibility.Playable,
+                DeckFailed = deckFailed,
+                Proton = new ProtonDbResult { Tier = protonFailed ? ProtonDbTier.Unknown : ProtonDbTier.Silver },
+                ProtonFailed = protonFailed
+            }));
+
+            CollectionAssert.AreEquivalent(expected, db.GetFeatureNames(game));
+        }
+
         [TestCase(ProtonDbTier.Gold)]
         [TestCase(ProtonDbTier.Unknown)]
         public void SavedUnsafeProtonDbLink_IsReplacedOnUpdate(ProtonDbTier tier)

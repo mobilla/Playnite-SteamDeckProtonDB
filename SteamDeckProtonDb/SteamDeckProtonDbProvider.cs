@@ -354,6 +354,10 @@ namespace SteamDeckProtonDb
             this.enableSteamDeckSync = enableSteamDeckSync;
         }
 
+        // v2: up to version 1.1.0, "proton_1" and "deck_1" could hold errors such as 403 as "no data"
+        private static string GetProtonCacheKey(int appId) => $"proton_v2_{appId}";
+        private static string GetDeckCacheKey(int appId) => $"deck_v2_{appId}";
+
         private async Task<CachedFetch<ProtonDbResult>> GetProtonDbSummaryInternalAsync(int appId, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -363,7 +367,7 @@ namespace SteamDeckProtonDb
                 return new CachedFetch<ProtonDbResult> { Value = null, FromCache = true };
             }
 
-            var cacheKey = $"proton_{appId}";
+            var cacheKey = GetProtonCacheKey(appId);
             if (cacheManager.TryGetCached<ProtonDbResult>(cacheKey, cacheTtlMinutes, out var cached))
             {
                 return new CachedFetch<ProtonDbResult> { Value = cached, FromCache = true };
@@ -398,7 +402,7 @@ namespace SteamDeckProtonDb
                 return new CachedFetch<SteamDeckCompatibility> { Value = SteamDeckCompatibility.Unknown, FromCache = true };
             }
 
-            var cacheKey = $"deck_{appId}";
+            var cacheKey = GetDeckCacheKey(appId);
             if (cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out var cached))
             {
                 return new CachedFetch<SteamDeckCompatibility> { Value = cached, FromCache = true };
@@ -457,7 +461,7 @@ namespace SteamDeckProtonDb
             {
                 return false;
             }
-            var cacheKey = $"proton_{appId}";
+            var cacheKey = GetProtonCacheKey(appId);
             return cacheManager.TryGetCached<ProtonDbResult>(cacheKey, cacheTtlMinutes, out cached);
         }
 
@@ -469,7 +473,7 @@ namespace SteamDeckProtonDb
                 return false;
             }
 
-            var cacheKey = $"deck_{appId}";
+            var cacheKey = GetDeckCacheKey(appId);
             return cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out cached);
         }
 
@@ -1079,8 +1083,8 @@ namespace SteamDeckProtonDb
                     continue;
                 }
 
-                var isProtonDb = HasPrefix(feature.Name, settings?.ProtonDbFeaturePrefix ?? "Protondb ");
-                if (isProtonDb ? keepProtonDb : keepSteamDeck)
+                // Steam Deck first: its features have exact names, which may start with the ProtonDB prefix
+                if (IsSteamDeckFeature(feature, settings) ? keepSteamDeck : keepProtonDb)
                 {
                     continue;
                 }
@@ -1108,22 +1112,20 @@ namespace SteamDeckProtonDb
                 return false;
             }
 
-            var protonPrefix = settings?.ProtonDbFeaturePrefix ?? "Protondb ";
+            return IsSteamDeckFeature(feature, settings) || HasPrefix(feature.Name, settings?.ProtonDbFeaturePrefix ?? "Protondb ");
+        }
+
+        private static bool IsSteamDeckFeature(GameFeature feature, SteamDeckProtonDbSettings settings)
+        {
             var deckFeatures = new[]
             {
                 settings?.SteamDeckVerifiedFeature ?? "Steamdeck Verified",
                 settings?.SteamDeckPlayableFeature ?? "Steamdeck Playable",
                 settings?.SteamDeckUnsupportedFeature ?? "Steamdeck Unsupported"
             }
-            .Where(df => !string.IsNullOrWhiteSpace(df))
-            .ToList();
+            .Where(df => !string.IsNullOrWhiteSpace(df));
 
-            var protonPrefixActive = !string.IsNullOrWhiteSpace(protonPrefix);
-
-            var isDeckFeature = deckFeatures.Any(df => feature.Name.Equals(df, StringComparison.OrdinalIgnoreCase));
-            var isProtonFeature = protonPrefixActive && feature.Name.StartsWith(protonPrefix, StringComparison.OrdinalIgnoreCase);
-
-            return isDeckFeature || isProtonFeature;
+            return deckFeatures.Any(df => feature.Name.Equals(df, StringComparison.OrdinalIgnoreCase));
         }
     }
 
