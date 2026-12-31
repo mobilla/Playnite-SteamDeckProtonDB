@@ -75,6 +75,8 @@ namespace SteamDeckProtonDb
                         var body = response.IsSuccessStatusCode
                             ? await ReadLimitedAsync(response, ct).ConfigureAwait(false)
                             : new byte[0];
+                        // Cancelling at the very end of the read disposes the response without failing the read
+                        ct.ThrowIfCancellationRequested();
                         var buffered = new ByteArrayContent(body);
                         buffered.Headers.ContentType = response.Content.Headers.ContentType;
                         response.Content.Dispose();

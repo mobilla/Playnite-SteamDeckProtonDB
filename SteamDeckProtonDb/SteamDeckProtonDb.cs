@@ -127,6 +127,7 @@ namespace SteamDeckProtonDb
         {
             settings = customSettings ?? new SteamDeckProtonDbSettings();
             settings.SettingsSaved += InvalidateSharedServices;
+            settings.SettingsSaved += UpdateApiUrlNotification;
             Properties = new MetadataPluginProperties
             {
                 HasSettings = true
@@ -565,6 +566,10 @@ namespace SteamDeckProtonDb
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (UnsafeResponseException ex)
+            {
+                logger.Warn($"Steam search response for {game.Name} was not used: {ex.Message}");
             }
             catch (Exception ex)
             {

@@ -100,6 +100,11 @@ namespace SteamDeckProtonDb
                 logger.Debug($"Steam API request timeout for appId {appId}");
                 return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = true };
             }
+            catch (UnsafeResponseException ex)
+            {
+                logger.Warn($"Steam Deck response for appId {appId} was not used: {ex.Message}");
+                return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = true };
+            }
             catch (Exception ex)
             {
                 logger.Debug($"GetCompatibilityWithStatusAsync unexpected error: {ex.Message}");

@@ -8,6 +8,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.Remoting.Messaging;
+using System.Runtime.Remoting.Proxies;
 using System.Threading;
 using System.Threading.Tasks;
 using Plugin = SteamDeckProtonDb.SteamDeckProtonDb;
@@ -74,6 +76,40 @@ namespace SteamDeckProtonDb.Tests
             public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
             public override void SetLength(long value) => throw new NotSupportedException();
             public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
+        // Cancels when the finished body is closed, which is after the last check inside the read
+        private sealed class CancelOnCloseStream : MemoryStream
+        {
+            private readonly CancellationTokenSource cts;
+
+            public CancelOnCloseStream(CancellationTokenSource cts) : base(new byte[10])
+            {
+                this.cts = cts;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                cts.Cancel();
+            }
+        }
+
+        // An IPlayniteAPI that only has notifications
+        private sealed class PlayniteApiProxy : RealProxy
+        {
+            private readonly INotificationsAPI notifications;
+
+            public PlayniteApiProxy(INotificationsAPI notifications) : base(typeof(IPlayniteAPI))
+            {
+                this.notifications = notifications;
+            }
+
+            public override IMessage Invoke(IMessage msg)
+            {
+                var call = (IMethodCallMessage)msg;
+                return new ReturnMessage(call.MethodName == "get_Notifications" ? notifications : null, null, 0, call.LogicalCallContext, call);
+            }
         }
 
         private sealed class FakeNotifications : INotificationsAPI
@@ -234,6 +270,43 @@ namespace SteamDeckProtonDb.Tests
             }
         }
 
+        [Test]
+        public void CancellingJustAfterTheBodyIsRead_IsReportedAsCancelled()
+        {
+            using (var cts = new CancellationTokenSource())
+            using (var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new CancelOnCloseStream(cts)) }))
+            using (var http = new HttpClient(handler))
+            {
+                Assert.CatchAsync<OperationCanceledException>(() => SafeHttp.GetAsync(http, new Uri("https://example.com/"), cts.Token));
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ClientThatThrowsOrReturnsNothing_CountsAsAFailedLookup(bool throws)
+        {
+            var client = new FakeProtonClient((id, ct) => throws ? throw new InvalidOperationException() : Task.FromResult<ProtonDbResult>(null));
+            var fetcher = new MetadataFetcher(client, new FakeDeckSource(SteamDeckCompatibility.Verified));
+
+            Assert.IsTrue(new MetadataProcessor().Map(220, await fetcher.GetBothAsync(220)).ProtonDbUnavailable);
+        }
+
+        [Test]
+        public void InvalidApiUrlNotification_AppearsAtStartupAndGoesAwayAfterSaving()
+        {
+            var notifications = new FakeNotifications();
+            var settings = new SteamDeckProtonDbSettings { ProtonDbApiUrl = "http://example.com/{0}.json" };
+            var plugin = new Plugin((IPlayniteAPI)new PlayniteApiProxy(notifications).GetTransparentProxy(), settings);
+
+            plugin.OnApplicationStarted(null);
+            Assert.AreEqual(1, notifications.Count);
+
+            settings.BeginEdit();
+            settings.ProtonDbApiUrl = "https://example.com/{0}.json";
+            settings.EndEdit();
+            Assert.AreEqual(0, notifications.Count);
+        }
+
         [TestCase("https://www.protondb.com/app/220", "https://www.protondb.com/app/220")]
         [TestCase("https://protondb.com/app/220?x=1", "https://protondb.com/app/220?x=1")]
         [TestCase("http://www.protondb.com/app/220", null)]
@@ -241,6 +314,7 @@ namespace SteamDeckProtonDb.Tests
         [TestCase("https://evilprotondb.com/app/220", null)]
         [TestCase("https://www.protondb.com@example.com/", null)]
         [TestCase("https://user@www.protondb.com/app/220", null)]
+        [TestCase("https://@www.protondb.com/app/220", null)]
         [TestCase("https://www.protondb.com:8443/app/220", null)]
         [TestCase("javascript:alert(1)", null)]
         [TestCase("file:///C:/Windows/System32/calc.exe", null)]

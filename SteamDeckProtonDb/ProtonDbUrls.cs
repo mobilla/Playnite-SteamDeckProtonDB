@@ -32,8 +32,14 @@ namespace SteamDeckProtonDb
 
             try
             {
-                return Uri.TryCreate(string.Format(format, appId), UriKind.Absolute, out uri)
-                    && uri.Scheme == Uri.UriSchemeHttps;
+                if (Uri.TryCreate(string.Format(format, appId), UriKind.Absolute, out var parsed)
+                    && parsed.Scheme == Uri.UriSchemeHttps)
+                {
+                    uri = parsed;
+                    return true;
+                }
+
+                return false;
             }
             catch (FormatException)
             {
@@ -59,7 +65,7 @@ namespace SteamDeckProtonDb
             return Uri.TryCreate(url, UriKind.Absolute, out uri)
                 && uri.Scheme == Uri.UriSchemeHttps
                 && uri.IsDefaultPort
-                && string.IsNullOrEmpty(uri.UserInfo)
+                && !uri.GetLeftPart(UriPartial.Authority).Contains("@")
                 && (uri.Host.Equals("protondb.com", StringComparison.OrdinalIgnoreCase)
                     || uri.Host.EndsWith(".protondb.com", StringComparison.OrdinalIgnoreCase));
         }
