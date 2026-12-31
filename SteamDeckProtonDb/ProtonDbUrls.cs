@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 
 namespace SteamDeckProtonDb
 {
@@ -20,7 +21,8 @@ namespace SteamDeckProtonDb
         }
 
         /// <summary>
-        /// Fills in the App ID. Fails unless the format has a {0} placeholder and gives an HTTPS URL.
+        /// Fills in the App ID. Fails unless the format has a {0} placeholder and gives an HTTPS URL,
+        /// or an HTTP URL on this computer.
         /// </summary>
         internal static bool TryBuildApiUri(string format, int appId, out Uri uri)
         {
@@ -33,7 +35,7 @@ namespace SteamDeckProtonDb
             try
             {
                 if (Uri.TryCreate(string.Format(format, appId), UriKind.Absolute, out var parsed)
-                    && parsed.Scheme == Uri.UriSchemeHttps)
+                    && (parsed.Scheme == Uri.UriSchemeHttps || IsLocalHttp(parsed)))
                 {
                     uri = parsed;
                     return true;
@@ -45,6 +47,16 @@ namespace SteamDeckProtonDb
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// True for HTTP to localhost or a loopback address. That traffic never leaves the computer.
+        /// </summary>
+        internal static bool IsLocalHttp(Uri uri)
+        {
+            return uri.Scheme == Uri.UriSchemeHttp
+                && (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                    || (IPAddress.TryParse(uri.DnsSafeHost, out var address) && IPAddress.IsLoopback(address)));
         }
 
         /// <summary>

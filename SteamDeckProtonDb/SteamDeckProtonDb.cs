@@ -810,7 +810,7 @@ namespace SteamDeckProtonDb
             {
                 notifications.Add(new NotificationMessage(
                     ApiUrlNotificationId,
-                    "Steam Deck & ProtonDB: ProtonDB ratings are paused. " + SteamDeckProtonDbSettings.InvalidApiUrlMessage + " Click to open settings; the URL is on the Advanced tab.",
+                    "Steam Deck & ProtonDB: ProtonDB ratings are paused. " + SteamDeckProtonDbSettings.InvalidApiUrlMessage + " Click to open settings; the URL is on the Advanced tab. After fixing it, update any games you added while ratings were paused.",
                     NotificationType.Error,
                     openSettings));
             }

@@ -64,7 +64,7 @@ namespace SteamDeckProtonDb
             // Checked here too: URLs saved by older versions never went through settings validation.
             if (!ProtonDbUrls.TryBuildApiUri(apiUrlFormat, appId, out var jsonUrl))
             {
-                logger.Warn("ProtonDB request not sent: the ProtonDB API URL in settings must use https:// and contain {0}.");
+                logger.Warn("ProtonDB request not sent: the ProtonDB API URL in settings must use https:// (or http:// on localhost) and contain {0}.");
                 return new ProtonDbResult { Tier = ProtonDbTier.Unknown, Url = fallbackUrl, IsTransientFailure = true };
             }
 

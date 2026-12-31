@@ -20,6 +20,7 @@ namespace SteamDeckProtonDb
 
     /// <summary>
     /// GET requests that only use HTTPS, including after redirects, and limit the response size.
+    /// HTTP is allowed only for a server on this computer.
     /// </summary>
     internal static class SafeHttp
     {
@@ -47,9 +48,10 @@ namespace SteamDeckProtonDb
         /// </summary>
         internal static async Task<HttpResponseMessage> GetAsync(HttpClient client, Uri uri, CancellationToken ct)
         {
+            var allowLocalHttp = true;
             for (var redirects = 0; ; redirects++)
             {
-                if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps)
+                if (!uri.IsAbsoluteUri || (uri.Scheme != Uri.UriSchemeHttps && !(allowLocalHttp && ProtonDbUrls.IsLocalHttp(uri))))
                 {
                     throw new UnsafeResponseException("Refused to send a request that does not use HTTPS.");
                 }
@@ -65,6 +67,8 @@ namespace SteamDeckProtonDb
                             throw new UnsafeResponseException("The server redirected too many times.");
                         }
 
+                        // Other servers must not be able to send requests to services on this computer
+                        allowLocalHttp = ProtonDbUrls.IsLocalHttp(uri);
                         uri = new Uri(uri, location);
                         response.Dispose();
                         continue;

@@ -8,7 +8,7 @@ namespace SteamDeckProtonDb
 {
     public class SteamDeckProtonDbSettings : ObservableObject, ISettings
     {
-        internal const string InvalidApiUrlMessage = "The ProtonDB API URL must start with https:// and contain {0} for the Steam App ID. The default is " + ProtonDbUrls.DefaultApiUrlFormat;
+        internal const string InvalidApiUrlMessage = "The ProtonDB API URL must start with https:// (http:// is allowed only for localhost) and contain {0} for the Steam App ID. The default is " + ProtonDbUrls.DefaultApiUrlFormat;
 
         private readonly SteamDeckProtonDb plugin;
 
@@ -197,7 +197,8 @@ namespace SteamDeckProtonDb
             if (ProtonDbRateLimitMs < 100) errors.Add("ProtonDB rate limit must be at least 100ms.");
             if (SteamStoreRateLimitMs < 100) errors.Add("Steam Store rate limit must be at least 100ms.");
             if (DebugProgressDelayMs < 0) errors.Add("Debug progress delay must be non-negative.");
-            if (!ProtonDbUrls.IsValidApiUrlFormat(ProtonDbApiUrl))
+            // The URL is unused while ProtonDB is off, so it must not block saving other settings
+            if (EnableProtonDbSync && !ProtonDbUrls.IsValidApiUrlFormat(ProtonDbApiUrl))
             {
                 errors.Add(InvalidApiUrlMessage);
             }

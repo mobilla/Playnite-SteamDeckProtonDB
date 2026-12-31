@@ -147,7 +147,7 @@ namespace SteamDeckProtonDb.Tests
         }
 
         [TestCase("http://example.com/{0}.json")]
-        [TestCase("http://localhost/{0}.json")]
+        [TestCase("http://localhost.example.com/{0}.json")]
         [TestCase("https://example.com/no-placeholder.json")]
         [TestCase("https://example.com/{0}/{1}")]
         [TestCase("")]
@@ -165,9 +165,32 @@ namespace SteamDeckProtonDb.Tests
         }
 
         [Test]
-        public async Task RedirectToHttp_IsNotFollowedOrRetried()
+        public async Task LocalHttpUrl_IsUsedIncludingItsOwnRedirects()
         {
-            using (var handler = new RecordingHandler(_ => Redirect("http://www.protondb.com/220.json")))
+            using (var handler = new RecordingHandler(uri => uri.AbsolutePath == "/moved.json" ? Json("{ \"tier\": \"gold\" }") : Redirect("/moved.json")))
+            using (var client = CreateClient(handler, "http://localhost:8080/{0}.json"))
+            {
+                Assert.AreEqual(ProtonDbTier.Gold, (await client.GetGameSummaryAsync(220)).Tier);
+                Assert.AreEqual("http://localhost:8080/moved.json", handler.Uris.Last().AbsoluteUri);
+            }
+        }
+
+        [Test]
+        public async Task LocalHttpUrl_CannotRedirectToHttpElsewhere()
+        {
+            using (var handler = new RecordingHandler(_ => Redirect("http://example.com/220.json")))
+            using (var client = CreateClient(handler, "http://localhost:8080/{0}.json"))
+            {
+                Assert.IsTrue((await client.GetGameSummaryAsync(220)).IsTransientFailure);
+                Assert.AreEqual(1, handler.Uris.Count);
+            }
+        }
+
+        [TestCase("http://www.protondb.com/220.json")]
+        [TestCase("http://localhost:8080/220.json")]
+        public async Task RedirectToHttp_IsNotFollowedOrRetried(string location)
+        {
+            using (var handler = new RecordingHandler(_ => Redirect(location)))
             using (var client = CreateClient(handler))
             {
                 var result = await client.GetGameSummaryAsync(220);
@@ -348,6 +371,7 @@ namespace SteamDeckProtonDb.Tests
             Assert.AreEqual(saved, settings.ProtonDbApiUrl);
             Assert.AreEqual(1, notifications.Count);
             StringAssert.Contains("https://", notifications.Messages[0].Text);
+            StringAssert.Contains("update any games you added", notifications.Messages[0].Text);
             Assert.IsFalse(settings.VerifySettings(out var errors));
             StringAssert.Contains("https://", errors.Single());
 
