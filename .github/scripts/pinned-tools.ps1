@@ -35,7 +35,12 @@ function Get-PinnedFile {
         Write-Host "Downloading $($Tool.Url)"
         $partial = "$path.partial"
         Invoke-WebRequest -Uri $Tool.Url -OutFile $partial -UseBasicParsing -ErrorAction Stop
-        Assert-FileHash -Path $partial -Sha256 $Tool.Sha256
+        try {
+            Assert-FileHash -Path $partial -Sha256 $Tool.Sha256
+        } catch {
+            Remove-Item -LiteralPath $partial
+            throw
+        }
         Move-Item -LiteralPath $partial -Destination $path
     }
     Assert-FileHash -Path $path -Sha256 $Tool.Sha256

@@ -82,6 +82,13 @@ try {
         $tool = @{ FileName = 'bad.bin'; Url = 'https://invalid.invalid/'; Sha256 = '0' * 64 }
         Assert-Throws 'SHA-256 mismatch' { Get-PinnedFile -Tool $tool -Directory $temp }
     }
+    Test-Case 'download with a wrong hash is rejected and removed' {
+        # Stands in for the download, so that the test needs no network
+        function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing) Set-Content $OutFile 'changed' }
+        $tool = @{ FileName = 'new.bin'; Url = 'https://invalid.invalid/'; Sha256 = '0' * 64 }
+        Assert-Throws 'SHA-256 mismatch' { Get-PinnedFile -Tool $tool -Directory $temp }
+        if (Test-Path "$temp/new.bin*") { throw 'the file was left behind' }
+    }
     Test-Case 'workflows run no nuget.exe except the pinned one' {
         $found = @(Select-String -Path "$repo/.github/workflows/*.yml" -Pattern 'setup-nuget', '^\s*(run:\s*)?nuget(\.exe)?\s')
         if ($found) { throw "unchecked nuget: $($found -join '; ')" }
@@ -129,6 +136,7 @@ try {
         }
     }
     Test-Case 'a prerelease without notes still gets a notes file' {
+        Set-Content "$temp/CHANGELOG.md" "## 1.0.0`n- Old"
         & (Join-Path $PSScriptRoot 'get-release-notes.ps1') -Version '1.2.0' -OutFile "$temp/empty.md" -ChangelogPath "$temp/CHANGELOG.md" -AllowMissing
         if (-not (Test-Path "$temp/empty.md")) { throw 'file was not created' }
     }
