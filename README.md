@@ -9,6 +9,7 @@ A Playnite plugin that automatically adds Steam Deck compatibility and ProtonDB 
 - **Tags & Features**: Applies customizable tags (e.g., `steamdeck:verified`, `protondb:platinum`) and optional Playnite features (e.g., `Steamdeck Verified`, `Protondb Platinum`)
 - **ProtonDB Links**: Optionally adds a direct link to each game's ProtonDB page
 - **Metadata Provider & Bulk Menu Actions**: Fetch via Playnite's standard Metadata Provider dialog or update games in bulk from the main menu
+- **Steam Deck Status Icons**: Shows Verified, Playable or Unsupported on game cards and in game details, using a badge in your theme or the LibraryManagement plugin. See [Show Steam Deck status in Playnite](docs/THEME_BADGE.md)
 - **Optional Non-Steam Matching**: When enabled, matches non-Steam games via Steam Store URLs in game links or the Steam Store search API, with opt-in fuzzy matching
 - **Optional Auto-Fetch**: Automatically fetches compatibility status when new games are added during library updates
 - **Persistent Caching & Rate Limiting**: Caches responses on disk (24-hour default TTL) with **Open Cache Directory** and **Clear Cache** controls and configurable API rate limits
@@ -68,6 +69,7 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
 - **Tags & Features**:
   - **Enable Tags**: Apply Steam Deck and ProtonDB tags (enabled by default)
   - **Enable Features**: Apply Steam Deck and ProtonDB features (disabled by default)
+  - **Show badge on game cards** / **Show badge in game details**: Turn each Steam Deck badge on or off (both enabled by default). They only appear in themes that [have a place for them](docs/THEME_BADGE.md)
 - **Tag & Feature Names**:
   - Customize tag prefixes, feature prefixes, and individual Steam Deck and ProtonDB rating names
 - **Cache**:

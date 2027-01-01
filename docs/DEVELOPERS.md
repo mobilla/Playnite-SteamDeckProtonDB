@@ -132,6 +132,7 @@ After changing a `PackageReference` in the test project, run `dotnet restore Ste
 - **RateLimiterService.cs**: Polly-based rate limiter with circuit breaker
 - **CacheManager.cs**: In-memory and file-based caching with TTL
 - **SteamDeckProtonDbProvider.cs**: Metadata provider implementation
+- **DeckBadgeControl.cs**: Steam Deck badge that [themes can place](THEME_BADGE.md) on game cards and in game details
 - **SteamDeckProtonDbSettings.cs**: Plugin settings with validation
 
 ### Caching Strategy

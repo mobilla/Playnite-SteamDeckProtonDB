@@ -83,6 +83,10 @@ namespace SteamDeckProtonDb
             }
         }
 
+        // Themes refer to these names, so changing them breaks theme support
+        internal const string ThemeSourceName = "SteamDeckProtonDb";
+        internal const string CardBadgeElementName = "CardBadge";
+        internal const string DetailsBadgeElementName = "DetailsBadge";
         internal const string ApiUrlNotificationId = "SteamDeckProtonDb_InvalidApiUrl";
         private static readonly ILogger logger = LogManager.GetLogger();
         private static readonly Lazy<HttpClient> steamStoreHttpClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
@@ -121,6 +125,13 @@ namespace SteamDeckProtonDb
             {
                 HasSettings = true
             };
+
+            // Themes show a badge with a ContentControl named SteamDeckProtonDb_<element name>
+            AddCustomElementSupport(new AddCustomElementSupportArgs
+            {
+                SourceName = ThemeSourceName,
+                ElementList = new List<string> { CardBadgeElementName, DetailsBadgeElementName }
+            });
         }
 
         internal SteamDeckProtonDb(IPlayniteAPI api, SteamDeckProtonDbSettings customSettings) : base(api)
@@ -147,6 +158,34 @@ namespace SteamDeckProtonDb
         public override UserControl GetSettingsView(bool firstRunSettings)
         {
             return new SteamDeckProtonDbSettingsView(this);
+        }
+
+        public override Control GetGameViewControl(GetGameViewControlArgs args)
+        {
+            switch (args?.Name)
+            {
+                case CardBadgeElementName:
+                    return CreateBadge(s => s.ShowCardBadge);
+                case DetailsBadgeElementName:
+                    return CreateBadge(s => s.ShowDetailsBadge);
+                default:
+                    return null;
+            }
+        }
+
+        private DeckBadgeControl CreateBadge(Func<SteamDeckProtonDbSettings, bool> isShown)
+        {
+            return new DeckBadgeControl(GetDeckBadgeStatus, settings, isShown, key => PlayniteApi?.Resources?.GetString(key));
+        }
+
+        private SteamDeckCompatibility GetDeckBadgeStatus(Game game)
+        {
+            // Looks up only this game's entries: this runs for every card while scrolling
+            var database = PlayniteApi?.Database;
+            return DeckBadgeStatus.Detect(
+                game.TagIds?.Select(id => database?.Tags?.Get(id)?.Name),
+                game.FeatureIds?.Select(id => database?.Features?.Get(id)?.Name),
+                settings);
         }
 
         public override IEnumerable<MainMenuItem> GetMainMenuItems(GetMainMenuItemsArgs args)

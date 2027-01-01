@@ -17,6 +17,8 @@ namespace SteamDeckProtonDb
         private bool enableProtonDbLink = true;
         private bool enableTags = true;
         private bool enableFeatures = false;
+        private bool showCardBadge = true;
+        private bool showDetailsBadge = true;
         private int cacheTtlMinutes = 1440; // 24 hours default
         private string protonDbApiUrl = ProtonDbUrls.DefaultApiUrlFormat;
         private bool useFileCache = true;
@@ -115,6 +117,10 @@ namespace SteamDeckProtonDb
         public bool EnableProtonDbLink { get => enableProtonDbLink; set => SetValue(ref enableProtonDbLink, value); }
         public bool EnableTags { get => enableTags; set => SetValue(ref enableTags, value); }
         public bool EnableFeatures { get => enableFeatures; set => SetValue(ref enableFeatures, value); }
+        /// <summary>Shows the badge on game cards, in themes that have a place for it.</summary>
+        public bool ShowCardBadge { get => showCardBadge; set => SetValue(ref showCardBadge, value); }
+        /// <summary>Shows the badge in game details, in themes that have a place for it.</summary>
+        public bool ShowDetailsBadge { get => showDetailsBadge; set => SetValue(ref showDetailsBadge, value); }
         public int CacheTtlMinutes { get => cacheTtlMinutes; set => SetValue(ref cacheTtlMinutes, value); }
         public string ProtonDbApiUrl { get => protonDbApiUrl; set => SetValue(ref protonDbApiUrl, value); }
         public bool UseFileCache { get => useFileCache; set => SetValue(ref useFileCache, value); }
@@ -143,6 +149,8 @@ namespace SteamDeckProtonDb
             EnableProtonDbLink = source.EnableProtonDbLink;
             EnableTags = source.EnableTags;
             EnableFeatures = source.EnableFeatures;
+            ShowCardBadge = source.ShowCardBadge;
+            ShowDetailsBadge = source.ShowDetailsBadge;
             CacheTtlMinutes = source.CacheTtlMinutes;
             ProtonDbApiUrl = source.ProtonDbApiUrl;
             UseFileCache = source.UseFileCache;

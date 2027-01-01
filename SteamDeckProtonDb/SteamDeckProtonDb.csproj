@@ -76,6 +76,7 @@
   <ItemGroup>
   <Compile Include="CacheManager.cs" />
     <Compile Include="Constants.cs" />
+    <Compile Include="DeckBadgeControl.cs" />
     <Compile Include="ProtonDbClient.cs" />
     <Compile Include="ProtonDbUrls.cs" />
     <Compile Include="SafeHttp.cs" />
