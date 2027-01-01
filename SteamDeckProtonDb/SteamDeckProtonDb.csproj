@@ -79,6 +79,8 @@
     <Compile Include="DeckBadgeControl.cs" />
     <Compile Include="ProtonDbClient.cs" />
     <Compile Include="ProtonDbUrls.cs" />
+    <Compile Include="RatingRefresh.cs" />
+    <Compile Include="RefreshFilter.cs" />
     <Compile Include="SafeHttp.cs" />
      <Compile Include="RateLimiterService.cs" />
     <Compile Include="SteamDeckSource.cs" />

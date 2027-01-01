@@ -28,15 +28,8 @@
                         </CheckBox>
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_ProtonDbSectionDesc}" FontSize="11" Foreground="Gray" Margin="0,0,0,16"/>
                         
-                        <!-- Auto-Fetch Settings -->
-                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutomationHeader}" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
-                        <CheckBox IsChecked="{Binding AutoFetchOnLibraryUpdate}" Margin="0,0,0,8">
-                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchOnLibraryUpdate}"/>
-                        </CheckBox>
-                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchDesc}" FontSize="11" Foreground="Gray"/>
-
                         <!-- Non-Steam Matching -->
-                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_NonSteamMatchingHeader}" FontWeight="Bold" FontSize="14" Margin="0,16,0,8"/>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_NonSteamMatchingHeader}" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
                         <CheckBox IsChecked="{Binding TryNonSteamMatching}" Margin="0,0,0,4">
                             <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_TryNonSteamMatching}"/>
                         </CheckBox>
@@ -44,6 +37,77 @@
                             <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AllowFuzzyNonSteamMatching}"/>
                         </CheckBox>
                         <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_NonSteamMatchingDesc}" FontSize="11" Foreground="Gray" Margin="20,0,0,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Automatic Updates Tab -->
+            <TabItem Header="{DynamicResource LOC_SteamDeckProtonDb_Tab_AutoUpdates}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="AutoUpdatesPanel" Margin="12,12,12,12">
+                        <!-- New Games -->
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchHeader}" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
+                        <CheckBox IsChecked="{Binding AutoFetchOnLibraryUpdate}" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchOnLibraryUpdate}"/>
+                        </CheckBox>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoFetchDesc}" FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,0"/>
+
+                        <!-- Old Ratings -->
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoRefreshHeader}" FontWeight="Bold" FontSize="14" Margin="0,16,0,8"/>
+                        <CheckBox IsChecked="{Binding EnableAutoRefresh}" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_EnableAutoRefresh}"/>
+                        </CheckBox>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoRefreshInterval}" VerticalAlignment="Center" Width="220" Margin="0,0,10,0"/>
+                            <TextBox x:Name="RefreshIntervalBox" Text="{Binding AutoRefreshIntervalDays}" Width="80"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoRefreshDailyLimit}" VerticalAlignment="Center" Width="220" Margin="0,0,10,0"/>
+                            <TextBox x:Name="RefreshLimitBox" Text="{Binding AutoRefreshDailyLimit}" Width="80"/>
+                        </StackPanel>
+                        <CheckBox IsChecked="{Binding AutoRefreshNotify}" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoRefreshNotify}"/>
+                        </CheckBox>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoRefreshDesc}" FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_AutoRefreshOrderDesc}" FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,0"/>
+
+                        <!-- Games to Skip (the lists are filled in code) -->
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_SkipHeader}" FontWeight="Bold" FontSize="14" Margin="0,16,0,8"/>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_SkipDesc}" FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <CheckBox IsChecked="{Binding AutoRefreshSkipHidden}" Margin="0,0,0,12">
+                            <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_SkipHidden}"/>
+                        </CheckBox>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_SkipStatuses}" Margin="0,0,0,6"/>
+                        <WrapPanel x:Name="SkippedStatusesPanel" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_SkipPlatforms}" Margin="0,4,0,6"/>
+                        <WrapPanel x:Name="SkippedPlatformsPanel" Margin="0,0,0,4"/>
+                        <Button x:Name="SkipNonPcButton" Content="{DynamicResource LOC_SteamDeckProtonDb_SkipNonPc}" HorizontalAlignment="Left" Margin="0,0,0,8" Padding="10,5"/>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_SkipPlatformsDesc}" FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,0"/>
+
+                        <!-- Calculator -->
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CalculatorHeader}" FontWeight="Bold" FontSize="14" Margin="0,16,0,8"/>
+                        <Border BorderBrush="Gray" BorderThickness="1" Padding="12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CalculatorIncluded}" Width="270" Margin="0,0,10,0"/>
+                                    <TextBlock x:Name="CalculatorIncluded" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CalculatorDue}" Width="270" Margin="0,0,10,0"/>
+                                    <TextBlock x:Name="CalculatorDue" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CalculatorFullPass}" Width="270" Margin="0,0,10,0"/>
+                                    <TextBlock x:Name="CalculatorFullPass" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CalculatorCycle}" Width="270" Margin="0,0,10,0"/>
+                                    <TextBlock x:Name="CalculatorCycle" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <TextBlock x:Name="CalculatorAdvice" FontWeight="Bold" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="{DynamicResource LOC_SteamDeckProtonDb_CalculatorDesc}" FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,8,0,0"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

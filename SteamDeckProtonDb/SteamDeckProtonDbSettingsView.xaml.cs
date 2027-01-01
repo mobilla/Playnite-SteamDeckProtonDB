@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
+using System.Windows.Threading;
 using System.Windows.Shapes;
 using System.Reflection;
 using System.IO;
@@ -25,6 +26,9 @@ namespace SteamDeckProtonDb
     public partial class SteamDeckProtonDbSettingsView : UserControl
     {
         private readonly SteamDeckProtonDb plugin;
+        private readonly DispatcherTimer calculatorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        private RefreshLibrary refreshLibrary;
+        private int calculatorRun;
 
         internal Button OpenCacheDirectoryButtonControl { get; private set; }
         internal Button ClearCacheButtonControl { get; private set; }
@@ -33,6 +37,7 @@ namespace SteamDeckProtonDb
         public SteamDeckProtonDbSettingsView(SteamDeckProtonDb plugin = null)
         {
             this.plugin = plugin;
+            calculatorTimer.Tick += (s, e) => RunCalculator();
             // Try to load via pack URI (compiled resource)
             try
             {
@@ -141,6 +146,215 @@ namespace SteamDeckProtonDb
                 clearButton.Click += ClearCache_Click;
             }
             ClearCacheButtonControl = clearButton;
+
+            var skipNonPcButton = FindControl<Button>(root, "SkipNonPcButton");
+            if (skipNonPcButton != null)
+            {
+                skipNonPcButton.Click += SkipNonPc_Click;
+            }
+
+            // Loaded when the tab is opened, so the library is not read before it is needed.
+            // The settings outlive this view, so it must stop listening when the tab or window closes.
+            var autoUpdatesPanel = FindControl<Panel>(root, "AutoUpdatesPanel");
+            if (autoUpdatesPanel != null)
+            {
+                autoUpdatesPanel.Loaded += (s, e) => StartRefreshTab();
+                autoUpdatesPanel.Unloaded += (s, e) => StopRefreshTab();
+            }
+
+            // The numbers are only saved when a box loses focus, but the calculator should follow every key
+            foreach (var name in new[] { "RefreshIntervalBox", "RefreshLimitBox" })
+            {
+                var box = FindControl<TextBox>(root, name);
+                if (box != null)
+                {
+                    box.TextChanged += (s, e) => UpdateCalculator();
+                }
+            }
+        }
+
+        private SteamDeckProtonDbSettings EditedSettings => plugin?.CurrentSettings;
+
+        private void StartRefreshTab()
+        {
+            var database = plugin?.PlayniteApi?.Database;
+            if (database == null || EditedSettings == null)
+            {
+                return;
+            }
+
+            try
+            {
+                EditedSettings.PropertyChanged -= EditedSettings_PropertyChanged;
+                EditedSettings.PropertyChanged += EditedSettings_PropertyChanged;
+                FillSkipLists(database.CompletionStatuses, database.Platforms);
+                refreshLibrary = plugin.GetRefreshLibrary();
+                UpdateCalculator();
+            }
+            catch (Exception ex)
+            {
+                // The other settings must stay usable
+                LogManager.GetLogger().Error($"Failed to prepare the automatic updates tab: {ex}");
+            }
+        }
+
+        private void StopRefreshTab()
+        {
+            calculatorTimer.Stop();
+            refreshLibrary = null;
+            if (EditedSettings != null)
+            {
+                EditedSettings.PropertyChanged -= EditedSettings_PropertyChanged;
+            }
+        }
+
+        private void EditedSettings_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            // Settings are also saved by background work
+            if (Dispatcher.CheckAccess())
+            {
+                UpdateCalculator();
+            }
+        }
+
+        internal void FillSkipLists(IEnumerable<Playnite.SDK.Models.CompletionStatus> statuses, IEnumerable<Playnite.SDK.Models.Platform> platforms)
+        {
+            FillSkipList(
+                "SkippedStatusesPanel",
+                "No completion status",
+                statuses,
+                () => EditedSettings.AutoRefreshSkippedStatuses,
+                ids => EditedSettings.AutoRefreshSkippedStatuses = ids);
+            FillSkipList(
+                "SkippedPlatformsPanel",
+                "No platform",
+                platforms,
+                () => EditedSettings.AutoRefreshSkippedPlatforms,
+                ids => EditedSettings.AutoRefreshSkippedPlatforms = ids);
+        }
+
+        private void FillSkipList(
+            string panelName,
+            string noneLabel,
+            IEnumerable<Playnite.SDK.Models.DatabaseObject> items,
+            Func<List<Guid>> getSkipped,
+            Action<List<Guid>> setSkipped)
+        {
+            var panel = FindControl<Panel>(panelName);
+            if (panel == null)
+            {
+                return;
+            }
+
+            panel.Children.Clear();
+            var choices = (items ?? Enumerable.Empty<Playnite.SDK.Models.DatabaseObject>()).Where(i => i != null)
+                .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            foreach (var item in choices)
+            {
+                panel.Children.Add(CreateSkipBox(item.Id, item.Name, item, getSkipped, setSkipped));
+            }
+
+            panel.Children.Add(CreateSkipBox(RefreshFilter.None, noneLabel, null, getSkipped, setSkipped));
+        }
+
+        private static CheckBox CreateSkipBox(Guid id, string label, object item, Func<List<Guid>> getSkipped, Action<List<Guid>> setSkipped)
+        {
+            var box = new CheckBox
+            {
+                // A TextBlock, because a plain string would hide the first underscore in a name
+                Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
+                ToolTip = label,
+                Tag = item,
+                IsChecked = getSkipped().Contains(id),
+                Width = 190,
+                Margin = new Thickness(0, 0, 10, 6)
+            };
+
+            box.Checked += (s, e) => setSkipped(getSkipped().Where(i => i != id).Concat(new[] { id }).ToList());
+            box.Unchecked += (s, e) => setSkipped(getSkipped().Where(i => i != id).ToList());
+            return box;
+        }
+
+        private void SkipNonPc_Click(object sender, RoutedEventArgs e)
+        {
+            var boxes = FindControl<Panel>("SkippedPlatformsPanel")?.Children.OfType<CheckBox>() ?? Enumerable.Empty<CheckBox>();
+            foreach (var box in boxes)
+            {
+                if (box.Tag is Playnite.SDK.Models.Platform platform && !RefreshFilter.IsPcPlatform(platform))
+                {
+                    box.IsChecked = true;
+                }
+            }
+        }
+
+        /// <summary>Waits for a short pause, so typing or changing many boxes at once gives one calculation.</summary>
+        private void UpdateCalculator()
+        {
+            calculatorRun++;
+            calculatorTimer.Stop();
+            if (refreshLibrary != null)
+            {
+                calculatorTimer.Start();
+            }
+        }
+
+        private async void RunCalculator()
+        {
+            calculatorTimer.Stop();
+            var library = refreshLibrary;
+            if (library == null || EditedSettings == null)
+            {
+                return;
+            }
+
+            var settings = EditedSettings.Copy();
+            if (!int.TryParse(FindControl<TextBox>("RefreshIntervalBox")?.Text, out var interval)
+                || !int.TryParse(FindControl<TextBox>("RefreshLimitBox")?.Text, out var limit)
+                || interval < 1 || interval > RefreshTracker.MaxIntervalDays || limit < 1)
+            {
+                ShowEstimate(null);
+                return;
+            }
+
+            settings.AutoRefreshIntervalDays = interval;
+            settings.AutoRefreshDailyLimit = limit;
+            try
+            {
+                var run = ++calculatorRun;
+
+                // In the background, because the library can be large and the history can be busy being saved
+                var estimate = await Task.Run(() => plugin.EstimateRefresh(library, settings));
+
+                // Skip it if the tab was closed or something changed meanwhile
+                if (library == refreshLibrary && run == calculatorRun)
+                {
+                    ShowEstimate(estimate);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.GetLogger().Error($"Failed to estimate the automatic refresh: {ex}");
+            }
+        }
+
+        /// <param name="estimate">Null if the numbers in the boxes can't be used.</param>
+        internal void ShowEstimate(RefreshEstimate estimate)
+        {
+            SetText("CalculatorIncluded", estimate?.IncludedText ?? "-");
+            SetText("CalculatorDue", estimate?.DueText ?? "-");
+            SetText("CalculatorFullPass", estimate?.FullPassText ?? "-");
+            SetText("CalculatorCycle", estimate?.CycleText ?? "-");
+            SetText("CalculatorAdvice", estimate?.Advice ?? $"Enter 1 to {RefreshTracker.MaxIntervalDays} days and at least 1 game per day to see an estimate.");
+        }
+
+        private void SetText(string name, string text)
+        {
+            var block = FindControl<TextBlock>(name);
+            if (block != null)
+            {
+                block.Text = text;
+            }
         }
 
         private static T FindLogicalChild<T>(DependencyObject parent, Func<T, bool> predicate = null) where T : DependencyObject

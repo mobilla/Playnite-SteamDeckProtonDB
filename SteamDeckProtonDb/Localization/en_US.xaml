@@ -3,6 +3,7 @@
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <!-- Settings Tabs -->
     <sys:String x:Key="LOC_SteamDeckProtonDb_Tab_Metadata">Metadata</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_Tab_AutoUpdates">Automatic Updates</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_Tab_TagsFeatures">Tags &amp; Features</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_Tab_Cache">Cache</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_Tab_Advanced">Advanced</sys:String>
@@ -29,9 +30,31 @@
 
     <!-- ProtonDB Section Combined Description -->
     <sys:String x:Key="LOC_SteamDeckProtonDb_ProtonDbSectionDesc">Adds ProtonDB tags/features and optional link to ProtonDB page. Disable ProtonDB Sync to skip ProtonDB API calls.</sys:String>
-    <sys:String x:Key="LOC_SteamDeckProtonDb_AutomationHeader">Automation</sys:String>
+
+    <!-- Automatic Updates -->
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoFetchHeader">New Games</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_AutoFetchOnLibraryUpdate">Auto-fetch status when games are added to library</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_AutoFetchDesc">Automatically fetch Steam Deck and ProtonDB status when new games are added to your library.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoRefreshHeader">Old Ratings</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_EnableAutoRefresh">Refresh old ratings automatically</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoRefreshInterval">Refresh ratings older than (days):</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoRefreshDailyLimit">Most games to refresh per day:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoRefreshNotify">Notify me when a rating changes</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoRefreshDesc">Runs in the background once a day while Playnite is open, and also when Playnite starts, after library updates and when you save settings. Only refreshes games that have a rating or were updated from this plugin's menus or by auto-fetch. Updates you start yourself do not count toward the limit.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_AutoRefreshOrderDesc">The games that were checked longest ago go first, so no game gets left out, even if your library is larger than the daily limit. A game that keeps failing waits longer between tries, so it does not use up the limit every day.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipHeader">Games to Skip</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipDesc">Skipped games keep the ratings they have. This only affects the automatic refresh of old ratings, so you can still right-click a game to refresh it.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipHidden">Skip hidden games</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipStatuses">Skip games with these completion statuses:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipPlatforms">Skip games on these platforms:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipNonPc">Select all non-PC platforms</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_SkipPlatformsDesc">A game on several platforms is only skipped if all of them are selected.</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_CalculatorHeader">Calculator</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_CalculatorIncluded">Games to keep up to date:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_CalculatorDue">Ready to refresh now:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_CalculatorFullPass">Time to check all of them at this limit:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_CalculatorCycle">Each game gets checked:</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_CalculatorDesc">Updates as you change your settings. Estimates assume Playnite is open every day and lookups succeed.</sys:String>
     
     <!-- Cache Settings -->
     <sys:String x:Key="LOC_SteamDeckProtonDb_CacheSettings">Cache Settings</sys:String>
@@ -112,5 +135,6 @@
     <sys:String x:Key="LOC_SteamDeckProtonDb_MenuItem_MissingOnly_Empty">Selected games already have Steam Deck/ProtonDB data.</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_MenuItem_UpdateAll">Update all games in library</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_MenuItem_UpdateAll_Confirm">This will update all games in your library. This may take a while. Continue?</sys:String>
+    <sys:String x:Key="LOC_SteamDeckProtonDb_GameMenuItem_Refresh">Refresh Steam Deck/ProtonDB rating</sys:String>
     <sys:String x:Key="LOC_SteamDeckProtonDb_MenuItem_Section">@Steam Deck ProtonDB</sys:String>
 </ResourceDictionary>
