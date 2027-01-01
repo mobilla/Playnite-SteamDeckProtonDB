@@ -342,6 +342,7 @@ namespace SteamDeckProtonDb
             public T Value;
             public bool FromCache;
             public bool Failed;
+            public bool Skipped;
         }
 
         public MetadataFetcher(IProtonDbClient protonClient, ISteamDeckSource deckSource, ICacheManager cacheManager = null, int cacheTtlMinutes = 1440, bool enableProtonDbSync = true, bool enableSteamDeckSync = true)
@@ -358,17 +359,17 @@ namespace SteamDeckProtonDb
         private static string GetProtonCacheKey(int appId) => $"proton_v2_{appId}";
         private static string GetDeckCacheKey(int appId) => $"deck_v2_{appId}";
 
-        private async Task<CachedFetch<ProtonDbResult>> GetProtonDbSummaryInternalAsync(int appId, CancellationToken ct)
+        private async Task<CachedFetch<ProtonDbResult>> GetProtonDbSummaryInternalAsync(int appId, CancellationToken ct, bool forceRefresh = false)
         {
             ct.ThrowIfCancellationRequested();
 
             if (!enableProtonDbSync)
             {
-                return new CachedFetch<ProtonDbResult> { Value = null, FromCache = true };
+                return new CachedFetch<ProtonDbResult> { Value = null, FromCache = true, Skipped = true };
             }
 
             var cacheKey = GetProtonCacheKey(appId);
-            if (cacheManager.TryGetCached<ProtonDbResult>(cacheKey, cacheTtlMinutes, out var cached))
+            if (!forceRefresh && cacheManager.TryGetCached<ProtonDbResult>(cacheKey, cacheTtlMinutes, out var cached))
             {
                 return new CachedFetch<ProtonDbResult> { Value = cached, FromCache = true };
             }
@@ -393,17 +394,17 @@ namespace SteamDeckProtonDb
             }
         }
 
-        private async Task<CachedFetch<SteamDeckCompatibility>> GetSteamDeckCompatibilityInternalAsync(int appId, CancellationToken ct)
+        private async Task<CachedFetch<SteamDeckCompatibility>> GetSteamDeckCompatibilityInternalAsync(int appId, CancellationToken ct, bool forceRefresh = false)
         {
             ct.ThrowIfCancellationRequested();
 
             if (!enableSteamDeckSync)
             {
-                return new CachedFetch<SteamDeckCompatibility> { Value = SteamDeckCompatibility.Unknown, FromCache = true };
+                return new CachedFetch<SteamDeckCompatibility> { Value = SteamDeckCompatibility.Unknown, FromCache = true, Skipped = true };
             }
 
             var cacheKey = GetDeckCacheKey(appId);
-            if (cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out var cached))
+            if (!forceRefresh && cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out var cached))
             {
                 return new CachedFetch<SteamDeckCompatibility> { Value = cached, FromCache = true };
             }
@@ -477,12 +478,18 @@ namespace SteamDeckProtonDb
             return cacheManager.TryGetCached<SteamDeckCompatibility>(cacheKey, cacheTtlMinutes, out cached);
         }
 
-        public async Task<FetchResult> GetBothAsync(int appId, CancellationToken ct = default)
+        public Task<FetchResult> GetBothAsync(int appId, CancellationToken ct = default)
+        {
+            return GetBothAsync(appId, false, ct);
+        }
+
+        /// <param name="forceRefresh">Skips cached answers. New answers are still cached.</param>
+        public async Task<FetchResult> GetBothAsync(int appId, bool forceRefresh, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
 
-            var protonTask = GetProtonDbSummaryInternalAsync(appId, ct);
-            var deckTask = GetSteamDeckCompatibilityInternalAsync(appId, ct);
+            var protonTask = GetProtonDbSummaryInternalAsync(appId, ct, forceRefresh);
+            var deckTask = GetSteamDeckCompatibilityInternalAsync(appId, ct, forceRefresh);
             await Task.WhenAll(protonTask, deckTask).ConfigureAwait(false);
 
             var protonFetched = protonTask.Result;
@@ -494,7 +501,9 @@ namespace SteamDeckProtonDb
                 ProtonFromCache = protonFetched.FromCache,
                 DeckFromCache = deckFetched.FromCache,
                 ProtonFailed = protonFetched.Failed,
-                DeckFailed = deckFetched.Failed
+                DeckFailed = deckFetched.Failed,
+                ProtonSkipped = protonFetched.Skipped,
+                DeckSkipped = deckFetched.Skipped
             };
         }
     }
@@ -507,6 +516,14 @@ namespace SteamDeckProtonDb
         public bool DeckFromCache { get; set; }
         internal bool ProtonFailed { get; set; }
         internal bool DeckFailed { get; set; }
+
+        /// <summary>The source is turned off, so there was no lookup.</summary>
+        internal bool ProtonSkipped { get; set; }
+        internal bool DeckSkipped { get; set; }
+
+        /// <summary>Null without an answer. Unknown means the source has no rating for the game.</summary>
+        internal ProtonDbTier? ProtonAnswer => ProtonSkipped || ProtonFailed ? (ProtonDbTier?)null : Proton?.Tier ?? ProtonDbTier.Unknown;
+        internal SteamDeckCompatibility? DeckAnswer => DeckSkipped || DeckFailed ? (SteamDeckCompatibility?)null : Deck;
         public bool IsFullyCached => ProtonFromCache && DeckFromCache;
     }
 
@@ -519,11 +536,12 @@ namespace SteamDeckProtonDb
             this.settings = settings ?? new SteamDeckProtonDbSettings();
         }
 
-        internal MappingResult Map(int appId, FetchResult fetched)
+        /// <param name="keepSkipped">Keep a game's existing ratings from sources that are turned off.</param>
+        internal MappingResult Map(int appId, FetchResult fetched, bool keepSkipped = false)
         {
             var result = Map(appId, fetched.Deck, fetched.Proton);
-            result.ProtonDbUnavailable = fetched.ProtonFailed;
-            result.SteamDeckUnavailable = fetched.DeckFailed;
+            result.ProtonDbUnavailable = fetched.ProtonFailed || (keepSkipped && fetched.ProtonSkipped);
+            result.SteamDeckUnavailable = fetched.DeckFailed || (keepSkipped && fetched.DeckSkipped);
             return result;
         }
 
@@ -791,17 +809,21 @@ namespace SteamDeckProtonDb
 
             if (settings?.EnableTags == true)
             {
+                // Edited on a copy and assigned once. Theme badges redraw when the property is assigned,
+                // so they must not see the old rating removed before the new one is there.
+                var tagsChanged = false;
+                var edited = new Game { TagIds = game.TagIds?.ToList() };
                 EnsureTagLookups();
 
                 // Remove only plugin-owned tags (steamdeck:/protondb:) that are no longer desired; keep user tags intact
-                if (MetadataUpdaterHelpers.RemovePluginTags(game, tagsById, desiredTags, settings, keepProtonDb: result.ProtonDbUnavailable, keepSteamDeck: result.SteamDeckUnavailable))
+                if (MetadataUpdaterHelpers.RemovePluginTags(edited, tagsById, desiredTags, settings, keepProtonDb: result.ProtonDbUnavailable, keepSteamDeck: result.SteamDeckUnavailable))
                 {
-                    changed = true;
+                    tagsChanged = true;
                 }
 
                 if (desiredTags.Count > 0)
                 {
-                    logger.Debug($"Adding tags - game.Tags is null: {game.TagIds == null}");
+                    logger.Debug($"Adding tags - game.Tags is null: {edited.TagIds == null}");
                     if (hasTagDatabase && database != null)
                     {
                         foreach (var tagName in desiredTags)
@@ -825,15 +847,21 @@ namespace SteamDeckProtonDb
                             }
 
                             // Add to game if not already present.
-                            if (game.TagIds == null || !game.TagIds.Contains(tag.Id))
+                            if (edited.TagIds == null || !edited.TagIds.Contains(tag.Id))
                             {
-                                if (game.TagIds == null) game.TagIds = new List<Guid>();
-                                game.TagIds.Add(tag.Id);
-                                changed = true;
+                                if (edited.TagIds == null) edited.TagIds = new List<Guid>();
+                                edited.TagIds.Add(tag.Id);
+                                tagsChanged = true;
                                 logger.Debug($"Added tag '{tagName}' to game");
                             }
                         }
                     }
+                }
+
+                if (tagsChanged)
+                {
+                    game.TagIds = edited.TagIds;
+                    changed = true;
                 }
             }
             else if (desiredTags.Count > 0)
@@ -843,17 +871,19 @@ namespace SteamDeckProtonDb
 
             if (settings?.EnableFeatures == true)
             {
+                var featuresChanged = false;
+                var edited = new Game { FeatureIds = game.FeatureIds?.ToList() };
                 EnsureFeatureLookups();
 
                 // Remove only plugin-owned features (Steamdeck*/Protondb*) that are no longer desired; keep user features intact
-                if (MetadataUpdaterHelpers.RemovePluginFeatures(game, featuresById, desiredFeatures, settings, keepProtonDb: result.ProtonDbUnavailable, keepSteamDeck: result.SteamDeckUnavailable))
+                if (MetadataUpdaterHelpers.RemovePluginFeatures(edited, featuresById, desiredFeatures, settings, keepProtonDb: result.ProtonDbUnavailable, keepSteamDeck: result.SteamDeckUnavailable))
                 {
-                    changed = true;
+                    featuresChanged = true;
                 }
 
                 if (desiredFeatures.Count > 0)
                 {
-                    logger.Debug($"Adding features - game.FeatureIds is null: {game.FeatureIds == null}");
+                    logger.Debug($"Adding features - edited.FeatureIds is null: {edited.FeatureIds == null}");
                     if (hasFeatureDatabase && database != null)
                     {
                         foreach (var featureName in desiredFeatures)
@@ -877,15 +907,21 @@ namespace SteamDeckProtonDb
                             }
 
                             // Add to game if not already present.
-                            if (game.FeatureIds == null || !game.FeatureIds.Contains(feature.Id))
+                            if (edited.FeatureIds == null || !edited.FeatureIds.Contains(feature.Id))
                             {
-                                if (game.FeatureIds == null) game.FeatureIds = new List<Guid>();
-                                game.FeatureIds.Add(feature.Id);
-                                changed = true;
+                                if (edited.FeatureIds == null) edited.FeatureIds = new List<Guid>();
+                                edited.FeatureIds.Add(feature.Id);
+                                featuresChanged = true;
                                 logger.Debug($"Added feature '{featureName}' to game");
                             }
                         }
                     }
+                }
+
+                if (featuresChanged)
+                {
+                    game.FeatureIds = edited.FeatureIds;
+                    changed = true;
                 }
             }
             else if (desiredFeatures.Count > 0)

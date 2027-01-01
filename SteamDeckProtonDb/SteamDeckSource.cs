@@ -1,8 +1,11 @@
 using System;
 using System.Net.Http;
-using System.Text.RegularExpressions;
+using System.Runtime.Serialization.Json;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace SteamDeckProtonDb
 {
@@ -28,8 +31,6 @@ namespace SteamDeckProtonDb
     public class LocalSteamDeckSource : ISteamDeckSourceWithStatus
     {
         private static readonly Lazy<HttpClient> sharedClient = new Lazy<HttpClient>(SafeHttp.CreateClient);
-        private static readonly Regex resolvedCategoryRegex = new Regex("\"resolved_category\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
-        private static readonly Regex successOneRegex = new Regex("\"success\"\\s*:\\s*1", RegexOptions.Compiled);
         private readonly HttpClient http;
         private readonly IRateLimiterService rateLimiterService;
         private static readonly Playnite.SDK.ILogger logger = Playnite.SDK.LogManager.GetLogger();
@@ -124,8 +125,16 @@ namespace SteamDeckProtonDb
                 // Parse the JSON response from ajaxgetdeckappcompatibilityreport
                 // Expected structure: { "success": 1, "results": { "resolved_category": 3 } }
                 // resolved_category values: 3 = Verified, 2 = Playable, 1 = Unsupported, 0 = Unknown
-                var match = resolvedCategoryRegex.Match(body);
-                if (match.Success && int.TryParse(match.Groups[1].Value, out int category))
+                // Other success codes are errors, such as 2 for failed or 10 for busy
+                XElement root;
+                using (var reader = JsonReaderWriterFactory.CreateJsonReader(Encoding.UTF8.GetBytes(body), XmlDictionaryReaderQuotas.Max))
+                {
+                    root = XElement.Load(reader);
+                }
+
+                var succeeded = root.Element("success")?.Value == "1";
+                var results = root.Element("results");
+                if (succeeded && int.TryParse(results?.Element("resolved_category")?.Value, out int category))
                 {
                     switch (category)
                     {
@@ -147,8 +156,10 @@ namespace SteamDeckProtonDb
                     }
                 }
 
-                // Check if the response indicates success=1 but no results (untested game)
-                if (successOneRegex.IsMatch(body) && !body.Contains("\"results\""))
+                // success=1 without results, or with an empty list: Steam has no report for this app.
+                // Common for tools, and for apps that are not in the store.
+                var isEmptyList = results?.Attribute("type")?.Value == "array" && !results.HasElements;
+                if (succeeded && (results == null || isEmptyList))
                 {
                     logger.Debug($"Steam Deck compatibility for appId {appId}: Unknown (no results in response)");
                     return new SteamDeckFetchResult { Compatibility = SteamDeckCompatibility.Unknown, IsTransientFailure = false };

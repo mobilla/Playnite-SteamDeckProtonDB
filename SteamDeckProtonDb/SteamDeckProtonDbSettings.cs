@@ -27,6 +27,13 @@ namespace SteamDeckProtonDb
         private int debugProgressDelayMs = 0; // Optional artificial delay per item for debugging progress UI
         private bool autoFetchOnLibraryUpdate = false; // Auto-fetch status when games are added to library
         private DateTime? lastAutoLibUpdateTime = null; // Track last time auto-fetch ran on library update
+        private bool enableAutoRefresh = false; // Refresh old ratings in the background
+        private int autoRefreshIntervalDays = 30;
+        private int autoRefreshDailyLimit = 50; // Games per day, to go easy on Steam and ProtonDB
+        private bool autoRefreshNotify = true;
+        private bool autoRefreshSkipHidden = false;
+        private List<Guid> autoRefreshSkippedStatuses = new List<Guid>();
+        private List<Guid> autoRefreshSkippedPlatforms = new List<Guid>();
         private bool tryNonSteamMatching = false; // Attempt to match non-Steam games to Steam App IDs
         private bool allowFuzzyNonSteamMatching = false; // Allow fuzzy matching when trying non-Steam
         
@@ -67,6 +74,20 @@ namespace SteamDeckProtonDb
             }
         }
         public DateTime? LastAutoLibUpdateTime { get => lastAutoLibUpdateTime; set => SetValue(ref lastAutoLibUpdateTime, value); }
+        public bool EnableAutoRefresh { get => enableAutoRefresh; set => SetValue(ref enableAutoRefresh, value); }
+        public int AutoRefreshIntervalDays { get => autoRefreshIntervalDays; set => SetValue(ref autoRefreshIntervalDays, value); }
+        public int AutoRefreshDailyLimit { get => autoRefreshDailyLimit; set => SetValue(ref autoRefreshDailyLimit, value); }
+        public bool AutoRefreshNotify { get => autoRefreshNotify; set => SetValue(ref autoRefreshNotify, value); }
+        public bool AutoRefreshSkipHidden { get => autoRefreshSkipHidden; set => SetValue(ref autoRefreshSkipHidden, value); }
+
+        /// <summary>
+        /// Completion statuses the automatic refresh skips. Guid.Empty stands for games without one.
+        /// Replace the list instead of changing it, because background work can be reading it.
+        /// </summary>
+        public List<Guid> AutoRefreshSkippedStatuses { get => autoRefreshSkippedStatuses; set => SetValue(ref autoRefreshSkippedStatuses, value ?? new List<Guid>()); }
+
+        /// <summary>Platforms the automatic refresh skips. Works like <see cref="AutoRefreshSkippedStatuses"/>.</summary>
+        public List<Guid> AutoRefreshSkippedPlatforms { get => autoRefreshSkippedPlatforms; set => SetValue(ref autoRefreshSkippedPlatforms, value ?? new List<Guid>()); }
         public bool TryNonSteamMatching { get => tryNonSteamMatching; set => SetValue(ref tryNonSteamMatching, value); }
         public bool AllowFuzzyNonSteamMatching { get => allowFuzzyNonSteamMatching; set => SetValue(ref allowFuzzyNonSteamMatching, value); }
         
@@ -125,20 +146,61 @@ namespace SteamDeckProtonDb
         public string ProtonDbApiUrl { get => protonDbApiUrl; set => SetValue(ref protonDbApiUrl, value); }
         public bool UseFileCache { get => useFileCache; set => SetValue(ref useFileCache, value); }
 
+        // Keeps an edit from starting or ending while background work copies or saves the settings
+        private readonly object editLock = new object();
         private SteamDeckProtonDbSettings editingClone;
+
+        /// <summary>
+        /// The settings without unsaved edits. The settings window changes this object while the user types,
+        /// so background work must not read it directly.
+        /// </summary>
+        internal SteamDeckProtonDbSettings Saved => editingClone ?? this;
+
+        /// <summary>For background work that waits: Saved can be this object, which the user may start editing meanwhile.</summary>
+        internal SteamDeckProtonDbSettings CopySaved()
+        {
+            lock (editLock)
+            {
+                return Saved.Copy();
+            }
+        }
+
+        /// <summary>Saves when the auto-fetch last ran, without saving edits the user may still cancel.</summary>
+        internal void SaveAutoFetchTime(DateTime time, Action<SteamDeckProtonDbSettings> save)
+        {
+            lock (editLock)
+            {
+                LastAutoLibUpdateTime = time;
+                Saved.LastAutoLibUpdateTime = time;
+                save(Saved);
+            }
+        }
+
+        /// <summary>Includes unsaved edits.</summary>
+        internal SteamDeckProtonDbSettings Copy()
+        {
+            var copy = new SteamDeckProtonDbSettings();
+            copy.LoadFrom(this);
+            return copy;
+        }
 
         public void BeginEdit()
         {
-            var clone = new SteamDeckProtonDbSettings();
-            clone.LoadFrom(this);
-            editingClone = clone;
+            lock (editLock)
+            {
+                editingClone = Copy();
+            }
         }
 
         public void CancelEdit()
         {
-            if (editingClone != null)
+            lock (editLock)
             {
-                LoadFrom(editingClone);
+                if (editingClone != null)
+                {
+                    LoadFrom(editingClone);
+                    editingClone = null;
+                }
             }
         }
 
@@ -159,6 +221,13 @@ namespace SteamDeckProtonDb
             DebugProgressDelayMs = source.DebugProgressDelayMs;
             AutoFetchOnLibraryUpdate = source.AutoFetchOnLibraryUpdate;
             LastAutoLibUpdateTime = source.LastAutoLibUpdateTime;
+            EnableAutoRefresh = source.EnableAutoRefresh;
+            AutoRefreshIntervalDays = source.AutoRefreshIntervalDays;
+            AutoRefreshDailyLimit = source.AutoRefreshDailyLimit;
+            AutoRefreshNotify = source.AutoRefreshNotify;
+            AutoRefreshSkipHidden = source.AutoRefreshSkipHidden;
+            AutoRefreshSkippedStatuses = new List<Guid>(source.AutoRefreshSkippedStatuses);
+            AutoRefreshSkippedPlatforms = new List<Guid>(source.AutoRefreshSkippedPlatforms);
             TryNonSteamMatching = source.TryNonSteamMatching;
             AllowFuzzyNonSteamMatching = source.AllowFuzzyNonSteamMatching;
             
@@ -189,7 +258,12 @@ namespace SteamDeckProtonDb
         {
             try
             {
-                plugin?.SavePluginSettings(this);
+                lock (editLock)
+                {
+                    editingClone = null;
+                    plugin?.SavePluginSettings(this);
+                }
+
                 SettingsSaved?.Invoke();
             }
             catch (Exception ex)
@@ -204,6 +278,11 @@ namespace SteamDeckProtonDb
             if (CacheTtlMinutes < 0) errors.Add("Cache TTL must be non-negative.");
             if (ProtonDbRateLimitMs < 100) errors.Add("ProtonDB rate limit must be at least 100ms.");
             if (SteamStoreRateLimitMs < 100) errors.Add("Steam Store rate limit must be at least 100ms.");
+            if (AutoRefreshIntervalDays < 1 || AutoRefreshIntervalDays > RefreshTracker.MaxIntervalDays)
+            {
+                errors.Add($"Days between automatic refreshes must be from 1 to {RefreshTracker.MaxIntervalDays}.");
+            }
+            if (AutoRefreshDailyLimit < 1) errors.Add("The daily limit for automatic refreshes must be at least 1.");
             if (DebugProgressDelayMs < 0) errors.Add("Debug progress delay must be non-negative.");
             // The URL is unused while ProtonDB is off, so it must not block saving other settings
             if (EnableProtonDbSync && !ProtonDbUrls.IsValidApiUrlFormat(ProtonDbApiUrl))

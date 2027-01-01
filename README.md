@@ -12,6 +12,7 @@ A Playnite plugin that automatically adds Steam Deck compatibility and ProtonDB 
 - **Steam Deck Status Icons**: Shows Verified, Playable or Unsupported on game cards and in game details, using a badge in your theme or the LibraryManagement plugin. See [Show Steam Deck status in Playnite](docs/THEME_BADGE.md)
 - **Optional Non-Steam Matching**: When enabled, matches non-Steam games via Steam Store URLs in game links or the Steam Store search API, with opt-in fuzzy matching
 - **Optional Auto-Fetch**: Automatically fetches compatibility status when new games are added during library updates
+- **Optional Automatic Refresh**: Updates old ratings in the background, up to a daily limit, and notifies you when a rating changes
 - **Persistent Caching & Rate Limiting**: Caches responses on disk (24-hour default TTL) with **Open Cache Directory** and **Clear Cache** controls and configurable API rate limits
 
 ## Installation
@@ -29,6 +30,10 @@ A Playnite plugin that automatically adds Steam Deck compatibility and ProtonDB 
 2. Select **Edit** → **Download Metadata**
 3. Select **Steam Deck ProtonDB**
 4. Review and accept the suggested tags, features, and ProtonDB link
+
+### Refresh Ratings
+
+Right-click one or more games and select **Refresh Steam Deck/ProtonDB rating**. This skips the cache and looks up the ratings again. If a lookup fails, the existing ratings are kept.
 
 ### Main Menu Bulk Actions
 
@@ -63,9 +68,16 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
   - **Enable Steam Deck Sync**: Fetch Steam Deck compatibility status
   - **Enable ProtonDB Sync**: Fetch ProtonDB compatibility tiers
   - **Enable ProtonDB Link**: Add a link to the game's ProtonDB page
-  - **Auto-fetch status when games are added to library**: Automatically fetch metadata for newly added games on library updates
   - **Try to match non-Steam games to Steam App IDs**: Match non-Steam games using Steam Store links or the Steam Store search API
   - **Allow fuzzy matching for non-Steam games**: Opt-in normalized name matching when exact name lookup does not find a match
+- **Automatic Updates**:
+  - **Auto-fetch status when games are added to library**: Automatically fetch metadata for newly added games on library updates
+  - **Refresh old ratings automatically**: Refresh ratings in the background once a day while Playnite is open, and also when Playnite starts, after library updates and when you save settings (off by default). All of these share the daily limit. It refreshes games that already have a rating, and games without one that you updated from the plugin's menus or that auto-fetch looked up. The games checked longest ago go first, so no game gets left out.
+    - **Refresh ratings older than (days)** (default: `30`)
+    - **Most games to refresh per day** (default: `50`). Failed lookups count. Updates you start yourself and newly added games do not. A game that fails again and again waits longer each time: 1, 7, 14, 30, then 60 days.
+    - **Notify me when a rating changes** (on by default)
+  - **Games to Skip**: Leave out hidden games, or games with certain completion statuses or platforms, such as finished or console games. A game on several platforms is only skipped if all of them are selected. You can still refresh skipped games by right-clicking them.
+  - **Calculator**: Shows how many games are included, how long it takes to check them all, and whether your daily limit is high enough
 - **Tags & Features**:
   - **Enable Tags**: Apply Steam Deck and ProtonDB tags (enabled by default)
   - **Enable Features**: Apply Steam Deck and ProtonDB features (disabled by default)
@@ -96,7 +108,8 @@ Access settings from: **Playnite Menu** → **Add-ons** → **Extension Settings
 
 ### Data seems outdated
 - The plugin caches responses for 24 hours (`1440` minutes) by default to avoid excessive API calls
-- To force a fresh fetch, open plugin settings → **Cache** tab and click **Clear Cache**, or temporarily lower **Cache TTL (minutes)** to `0` before refreshing
+- To force a fresh fetch, right-click the games and select **Refresh Steam Deck/ProtonDB rating**
+- To keep ratings up to date, turn on **Refresh old ratings automatically** in the **Automatic Updates** settings tab
 
 ### Slow metadata downloads
 - The plugin enforces configurable API rate limits (`1000` ms for ProtonDB and `600` ms for Steam Store by default)
@@ -114,7 +127,7 @@ Note: ProtonDB data depends on community reports and may not reflect the very la
 
 - **Network access**: The plugin contacts `store.steampowered.com` and `www.protondb.com`. Requests contain the game's Steam App ID. If you enable matching for non-Steam games, the game's name is sent to the Steam Store search. If you set a custom **ProtonDB API URL**, ProtonDB lookups go there instead.
 - **Admin actions**: None. The plugin never asks for administrator rights.
-- **Stored credentials**: None. It needs no account, password or API key. Settings and cached ratings are stored unencrypted in Playnite's extension data folder.
+- **Stored credentials**: None. It needs no account, password or API key. Settings, cached ratings and the refresh history are stored unencrypted in Playnite's extension data folder.
 - **Other programs**: The package contains no programs or installers. The plugin does not update itself; updates come through Playnite.
 
 ### Verify a download
